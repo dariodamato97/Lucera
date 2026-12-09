@@ -1,0 +1,1353 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulatore UTIR Lucera</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE clinico, da proiettare in sala: poche parole grandi, contrasto alto
+   IDEA il monitor multiparametrico al letto del paziente in UTIR
+   PICTURE il monitor: numeri colorati, traccia di pressione, allarmi
+   COLOUR fondo nero-monitor, ciano SpO2, giallo FR, verde stabile, giallo attenzione, rosso allarme
+   TYPE Barlow Condensed per numeri e titoli, Barlow per il testo
+   LAYOUT laptop: testo a sinistra, monitor a destra; telefono: titolo, monitor, comandi */
+:root{color-scheme:dark;--bg:#0a1114;--panel:#111c21;--line:#24343b;--ink:#eef4f5;--soft:#9fb3b9;--spo2:#3fd0ff;--fr:#ffd23f;--ok:#39d98a;--warn:#ffb020;--bad:#ff5a5a;--andrea:#3fd0ff;--dario:#c59bff}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+body{font:17px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.num{font-family:"Barlow Condensed","Arial Narrow",system-ui,sans-serif;letter-spacing:-.01em;line-height:1.05;margin:0}
+h1{font-size:clamp(34px,5vw,52px);font-weight:700;text-wrap:balance}
+h2{font-size:clamp(28px,3.6vw,42px);font-weight:700;text-wrap:balance}
+h3{font-size:22px;font-weight:600}
+p{margin:0}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:3px solid var(--spo2);outline-offset:3px}
+.wrap{max-width:1240px;margin:0 auto;padding:clamp(20px,3vw,40px) max(16px,4vw)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:12px max(16px,4vw)}
+.brand{font-family:"Barlow Condensed","Arial Narrow",system-ui,sans-serif;font-weight:600;font-size:20px}
+.brand span{color:var(--soft);font-weight:500}
+.nav{display:flex;gap:8px;flex-wrap:wrap}
+.btn{min-height:44px;padding:8px 18px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-weight:600}
+.btn:hover{border-color:var(--soft)}
+.btn.main{background:var(--spo2);border-color:var(--spo2);color:#04141b}
+.btn[disabled]{opacity:.4;cursor:default}
+</style>
+<header class="top">
+  <div class="brand">Ventilazione e sicurezza in UTIR <span>· simulatore formativo</span></div>
+  <nav class="nav"><button class="btn" id="vaiHome" type="button">Tappe</button></nav>
+</header>
+
+<main id="app" class="wrap" aria-live="polite"></main>
+
+<style>
+.foot{border-top:1px solid var(--line);padding:14px max(16px,4vw);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--soft);font-size:14px}
+.foot strong{color:var(--ink);font-weight:600}
+</style>
+<footer class="foot">
+  <span><strong>Strumento esclusivamente formativo.</strong> Non è un dispositivo medico e non va usato per decisioni cliniche.</span>
+  <span>Corso ECM, Lucera, 18 dicembre 2026 · <span id="versione"></span></span>
+</footer>
+
+<style>
+.home{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:clamp(20px,3vw,40px);align-items:start}
+.home .intro{display:grid;gap:16px}
+.lead{font-size:19px;color:var(--soft);max-width:34em}
+.who{display:flex;gap:16px;flex-wrap:wrap;font-size:15px;color:var(--soft)}
+.who i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.list{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.item{display:grid;grid-template-columns:4.6em 4px minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-height:56px}
+.item .min{font-family:"Barlow Condensed","Arial Narrow",system-ui,sans-serif;font-size:18px;color:var(--soft);white-space:nowrap}
+.item .bar{align-self:stretch;border-radius:2px}
+.item .tt{font-weight:600}
+.item .sub{font-size:14px;color:var(--soft)}
+.item .st{font-size:13px;color:var(--soft);white-space:nowrap}
+.item.on{border-color:var(--ok)}
+.item.on .st{color:var(--ok);font-weight:600}
+.item.on:hover{background:#15262c}
+.item[disabled]{cursor:default}
+@media(max-width:760px){.home{grid-template-columns:minmax(0,1fr)}.item{grid-template-columns:3.8em 4px minmax(0,1fr)}.item .st{grid-column:3}}
+</style>
+
+<style>
+.stage{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:clamp(20px,3vw,40px);align-items:start}
+.stage.solo{grid-template-columns:minmax(0,1fr)}
+.steps{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:18px}
+.steps span{font-size:14px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);color:var(--soft)}
+.steps span.now{border-color:var(--spo2);color:var(--ink)}
+.text{display:grid;gap:16px}
+.text ul{margin:0;padding-left:1.2em;display:grid;gap:6px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(16em,1fr));gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;display:grid;gap:10px;align-content:start}
+.card h3{color:var(--spo2)}
+.pager{display:flex;justify-content:space-between;gap:10px;margin-top:26px;flex-wrap:wrap}
+.big{font-family:"Barlow Condensed","Arial Narrow",system-ui,sans-serif;font-weight:700;font-size:clamp(36px,6vw,72px);line-height:1.05;text-wrap:balance;max-width:16em}
+.note{font-size:14px;color:var(--soft)}
+</style>
+
+<style>
+.mon{background:#050a0c;border:2px solid #1d2a30;border-radius:16px;padding:14px;display:grid;gap:12px;box-shadow:inset 0 0 0 1px #000}
+.monhead{display:flex;justify-content:space-between;gap:8px;font-size:14px;color:var(--soft);flex-wrap:wrap}
+.trace{position:relative;height:84px;overflow:hidden;border-bottom:1px solid #16232a}
+.trace svg{position:absolute;left:0;top:0;height:100%;width:200%}
+.trace.run svg{animation:scroll 4s linear infinite}
+@keyframes scroll{to{transform:translateX(-50%)}}
+.trace .lab{position:absolute;left:4px;top:2px;font-size:13px;color:var(--fr);background:#050a0c;padding:0 4px;border-radius:4px;z-index:1}
+.nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.n{display:grid;gap:2px}
+.n small{font-size:13px;color:var(--soft)}
+.n .num{font-size:clamp(40px,6vw,64px);font-weight:600;font-variant-numeric:tabular-nums}
+.n.spo2 .num{color:var(--spo2)}
+.n.fr .num{color:var(--fr)}
+.leak{height:12px;border-radius:6px;background:#16232a;overflow:hidden;margin-top:8px}
+.leak b{display:block;height:100%;width:0;background:var(--ok);transition:width .8s,background .4s}
+.alarm{min-height:48px;border-radius:8px;padding:10px 14px;font-weight:600;background:#13231c;color:var(--ok);border:1px solid #1f4a35}
+.alarm.warn{background:#2a2010;color:var(--warn);border-color:#5a4212}
+.alarm.bad{background:#2c1212;color:var(--bad);border-color:#6a2020;animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{border-color:var(--bad)}}
+.ega{display:grid;grid-template-columns:repeat(auto-fit,minmax(6.5em,1fr));gap:8px}
+.ega div{background:#0d171b;border-radius:8px;padding:8px 10px}
+.ega small{display:block;font-size:13px;color:var(--soft)}
+.ega b{font-family:"Barlow Condensed","Arial Narrow",system-ui,sans-serif;font-size:26px;font-weight:600;white-space:nowrap}
+</style>
+
+<style>
+.choice{display:grid;gap:10px}
+.choice fieldset{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:0;display:grid;gap:8px}
+.choice legend{font-weight:600;padding:0 6px}
+.opt{display:flex;gap:10px;align-items:center;min-height:44px;padding:6px 10px;border-radius:8px;border:1px solid transparent;cursor:pointer}
+.opt:hover{border-color:var(--line)}
+.opt input{width:20px;height:20px;accent-color:var(--spo2);flex:none}
+.text .feed,.feed{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.feed li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;align-items:start;background:var(--panel);border-radius:10px;padding:10px 12px;border-left:4px solid var(--ok)}
+.feed li.warn{border-left-color:var(--warn)}
+.feed li.bad{border-left-color:var(--bad)}
+.feed .ic{font-family:"Barlow Condensed","Arial Narrow",system-ui,sans-serif;font-weight:700;font-size:20px;text-align:center;color:var(--ok)}
+.feed .warn .ic{color:var(--warn)}
+.feed .bad .ic{color:var(--bad)}
+@media(max-width:760px){.stage{grid-template-columns:minmax(0,1fr)}.stage .mon{order:-1}}
+.post{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.post li{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:12px;align-items:center;background:#0d171b;border-radius:8px;padding:12px 14px;font-size:18px}
+.post .led{width:14px;height:14px;border-radius:50%;background:#2a3a41}
+.post .ok .led{background:var(--ok);box-shadow:0 0 10px var(--ok)}
+.post .bad .led{background:var(--bad);box-shadow:0 0 10px var(--bad)}
+.post .s{font-size:14px;color:var(--soft);white-space:nowrap}
+.post .ok .s{color:var(--ok)}
+.post .bad .s{color:var(--bad)}
+.score{font-family:"Barlow Condensed","Arial Narrow",system-ui,sans-serif;font-size:clamp(40px,6vw,64px);font-weight:600;color:var(--ok);line-height:1}
+.q{display:grid;gap:8px}
+.q .opt{border:1px solid var(--line);background:var(--panel);text-align:left;width:100%}
+.q .opt.ok{border-color:var(--ok)}
+.q .opt.bad{border-color:var(--bad);opacity:.7}
+.q .opt.ok[disabled]{opacity:1;background:#12241c}
+.face{width:100%;max-width:420px;margin:0 auto;display:block;aspect-ratio:300/340}
+.face .hs{fill:transparent;stroke:none;cursor:pointer}
+.face .hs.on{fill:color-mix(in srgb,var(--bad) 45%,transparent);stroke:var(--bad);stroke-width:2}
+.face.guida .hs:not(.on){stroke:var(--soft);stroke-dasharray:4 4;stroke-width:1.5}
+.face text{font:600 15px "Barlow Condensed","Arial Narrow",system-ui,sans-serif;fill:var(--ink);paint-order:stroke;stroke:#050a0c;stroke-width:4px;pointer-events:none}
+.legenda{display:flex;flex-wrap:wrap;gap:6px 14px;margin:0;padding:0;list-style:none;font-size:15px;color:var(--soft)}
+.legenda li.on{color:var(--ink)}
+.legenda b{color:var(--bad);font-family:"Barlow Condensed","Arial Narrow",system-ui,sans-serif}
+.regole{display:grid;grid-template-columns:repeat(auto-fit,minmax(13em,1fr));gap:10px;margin:0;padding:0;list-style:none;counter-reset:r}
+.regole li{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:grid;grid-template-columns:2.2em minmax(0,1fr);gap:8px;align-items:center;font-weight:600}
+.regole li::before{counter-increment:r;content:counter(r);font-family:"Barlow Condensed","Arial Narrow",system-ui,sans-serif;font-size:28px;color:var(--spo2)}
+.timer{font-family:"Barlow Condensed","Arial Narrow",system-ui,sans-serif;font-size:34px;font-weight:700;color:var(--fr);font-variant-numeric:tabular-nums}
+.timer.fine{color:var(--bad)}
+.scena .hs{fill:transparent;cursor:pointer}
+.scena .hs.on{fill:color-mix(in srgb,var(--bad) 35%,transparent);stroke:var(--bad);stroke-width:3}
+.scena .hs.miss{fill:color-mix(in srgb,var(--warn) 30%,transparent);stroke:var(--warn);stroke-width:3;stroke-dasharray:5 4}
+.scena text.n{font:700 18px "Barlow Condensed","Arial Narrow",system-ui,sans-serif;fill:var(--ink);paint-order:stroke;stroke:#050a0c;stroke-width:4px;pointer-events:none}
+.rot{display:grid;gap:6px}
+.rotrow{display:flex;gap:6px;flex-wrap:wrap}
+.rotrow span{padding:6px 10px;border-radius:8px;border:1px solid var(--line);font-size:15px;animation:rot 6s infinite}
+@keyframes rot{0%,30%{border-color:var(--dario);background:color-mix(in srgb,var(--dario) 22%,transparent)}34%,100%{border-color:var(--line);background:transparent}}
+.trace.alta{height:150px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chips .btn.on{background:var(--dario);border-color:var(--dario);color:#140b20}
+.chips .btn.sug{border-color:var(--dario)}
+.check{display:grid;grid-template-columns:repeat(auto-fit,minmax(20em,1fr));gap:8px;margin:0;padding:0;list-style:none}
+.check label{display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-height:56px;cursor:pointer}
+.check input{width:22px;height:22px;accent-color:var(--ok)}
+.check label:has(input:checked){border-color:var(--ok);background:#12241c}
+.barra{height:14px;border-radius:7px;background:#16232a;overflow:hidden}
+.barra b{display:block;height:100%;width:0;background:var(--ok);transition:width .4s}
+.fine3{display:grid;grid-template-columns:repeat(auto-fit,minmax(11em,1fr));gap:14px}
+.fine3 .card{border-top:4px solid var(--spo2)}
+.fine3 .card:nth-child(2){border-top-color:var(--ok)}
+.fine3 .card:nth-child(3){border-top-color:var(--dario)}
+.gal{display:grid;grid-template-columns:repeat(auto-fit,minmax(15em,1fr));gap:14px;align-items:start}
+.gal figure,.fig1{margin:0;display:grid;gap:6px}
+.gal img,.fig1 img{width:100%;max-height:420px;object-fit:contain;border-radius:10px;background:#f6f3ee}
+.gal figcaption,.fig1 figcaption{font-size:13px;color:var(--soft)}
+.fine{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:clamp(20px,3vw,40px);align-items:start}
+@media(max-width:760px){.fine{grid-template-columns:minmax(0,1fr)}}
+.seq{display:grid;gap:8px;margin:0;padding:0;list-style:none;counter-reset:s}
+.seq li{display:grid;grid-template-columns:34px minmax(0,1fr);gap:10px;align-items:center;background:#0d171b;border-radius:8px;padding:10px 12px;border-left:4px solid var(--ok)}
+.seq li::before{counter-increment:s;content:counter(s);font-family:"Barlow Condensed","Arial Narrow",system-ui,sans-serif;font-weight:700;font-size:22px;color:var(--ok);text-align:center}
+.pool{display:grid;gap:8px}
+.pool .opt{border:1px solid var(--line);background:var(--panel);text-align:left;width:100%}
+.pool .opt.no{border-color:var(--bad);animation:shake .3s}
+@keyframes shake{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+</style>
+
+<script id="immagini">
+const IMG = {};
+/* Fonte: programma della relazione, slide di Andrea, casi di Dario. */
+const VERSIONE = "v0.25 · pubblico mobile";
+
+const SCALETTA = [
+  {min:"0–3",   chi:"Andrea", id:"t6",  titolo:"La catena della trasmissione", sub:"Rischio infettivo in UTIR · slide 1–5", pronta:true},
+  {min:"3–7",   chi:"Andrea", id:"t1",  titolo:"Avvio della NIV", sub:"Maschera, circuito, rebreathing", pronta:true},
+  {min:"7–10",  chi:"Andrea", id:"t2",  titolo:"Prima ora e fallimento della NIV", sub:"Monitoraggio, EGA a 1–2 ore", pronta:true},
+  {min:"10–14", chi:"Andrea", id:"t3",  titolo:"Rientro con tracheostomia e dispositivi", sub:"Circuito, umidificazione, allarmi · slide 6–13", pronta:true},
+  {min:"14–18", chi:"Dario",  id:"cA",  titolo:"Caso A · H.N., 46 anni, SLA", sub:"Dalla NIV non tollerata alla tracheostomia", pronta:true},
+  {min:"18–21", chi:"Andrea", id:"t5",  titolo:"Lesioni da decubito", sub:"Maschera, flangia, medicazione", pronta:true},
+  {min:"21–25", chi:"Dario",  id:"cB",  titolo:"Caso B · T.C., 72 anni, BPCO", sub:"Lesione al ponte nasale, Pseudomonas", pronta:true},
+  {min:"25–29", chi:"Andrea", id:"t8",  titolo:"Infezioni correlate all'assistenza", sub:"Igiene delle mani, MDR, DPI, altri dispositivi · slide 15–18", pronta:true},
+  {min:"29–32", chi:"Andrea", id:"t9",  titolo:"Trova l'errore", sub:"Le 12 regole d'oro · slide 19–20", pronta:true},
+  {min:"32–36", chi:"Entrambi", id:"t10", titolo:"Casi clinici", sub:"Sequenza da ordinare e checklist · slide 21–23", pronta:true},
+  {min:"36–37", chi:"Entrambi", id:"t11", titolo:"Chiusura", sub:"I messaggi chiave · slide 24", pronta:true}
+];
+
+const PROVE_PUBBLICO = [
+  {n:"1",  chi:"Andrea",   id:"t6",  passo:2, titolo:"La catena della trasmissione", sub:"Dove si è interrotta la catena? · sequenza"},
+  {n:"2",  chi:"Andrea",   id:"t1",  passo:2, titolo:"Avvio della NIV", sub:"Prepara e avvia il ventilatore"},
+  {n:"3",  chi:"Andrea",   id:"t2",  passo:2, titolo:"Prima ora della NIV", sub:"Controlli ogni 15 min ed EGA a 2 ore"},
+  {n:"4",  chi:"Andrea",   id:"t3",  passo:2, titolo:"Rientro con tracheostomia", sub:"Rendi sicura la postazione · 6 domande"},
+  {n:"5",  chi:"Dario",    id:"cA",  passo:3, titolo:"Caso A · H.N., 46 anni, SLA", sub:"Cosa fai? · 6 domande cliniche"},
+  {n:"6",  chi:"Andrea",   id:"t5",  passo:2, titolo:"Lesioni da maschera NIV", sub:"Individua le 5 zone a rischio sul viso"},
+  {n:"7",  chi:"Andrea",   id:"t5",  passo:3, titolo:"Medicazione tracheostomia", sub:"Ordina gli 8 passaggi nella sequenza corretta"},
+  {n:"8",  chi:"Dario",    id:"cB",  passo:3, titolo:"Caso B · T.C., 72 anni, BPCO", sub:"Cosa fai? · 6 domande cliniche"},
+  {n:"9",  chi:"Andrea",   id:"t8",  passo:2, titolo:"Infezioni correlate all'assistenza", sub:"Al letto del paziente · 7 domande"},
+  {n:"10", chi:"Andrea",   id:"t9",  passo:2, titolo:"Trova l'errore (10 secondi)", sub:"Individua le 5 criticità nella postazione"},
+  {n:"11", chi:"Entrambi", id:"t10", passo:0, titolo:"Caso finale 1 · BPCO in NIV", sub:"Azioni prioritarie"},
+  {n:"12", chi:"Entrambi", id:"t10", passo:1, titolo:"Caso finale 2 · Tracheostomia", sub:"Sequenza assistenziale da ordinare"},
+  {n:"13", chi:"Entrambi", id:"t10", passo:2, titolo:"Checklist di sicurezza", sub:"Controllo al letto del paziente"}
+];
+
+const T1 = {
+  paziente: "Paziente con BPCO riacutizzata in insufficienza respiratoria ipercapnica. Il medico chiede di avviare la NIV.",
+  ingresso: {fr:32, spo2:84, ph:"7,28", paco2:"78", nota:"in aria ambiente"},
+  indicazioni: ["BPCO riacutizzata con pH < 7,35 e PaCO2 > 45 mmHg","Edema polmonare cardiogeno"],
+  controindicazioni: ["Vomito","Incapacità di proteggere le vie aeree","PNX non drenato","Trauma facciale","Instabilità grave"],
+  piano: ["NIV come ponte o come tetto terapeutico","Quando si intuba: deciso prima dell'avvio"],
+  maschera: ["Scegliere la misura con la guida del produttore della maschera, non a occhio","Protesi dentarie in sede se aiutano la tenuta; barba e SNG peggiorano la tenuta","Spiegare al paziente, appoggiare la maschera con la mano, poi fissare le cinghie lasciando passare due dita","Testata a 30–45°; target SpO2 88–92% nell'ipercapnico"],
+  scelte: {
+    interfaccia: [
+      {v:"oro", t:"Oronasale"},
+      {v:"total", t:"Total face"},
+      {v:"nasale", t:"Nasale"}
+    ],
+    misura: [
+      {v:"guida", t:"Scelta con la guida del produttore"},
+      {v:"occhio", t:"A occhio"}
+    ],
+    circuito: [
+      {v:"ventilata", t:"Maschera ventilata"},
+      {v:"porta", t:"Maschera non ventilata + porta espiratoria sul circuito"},
+      {v:"chiusa", t:"Maschera non ventilata senza porta espiratoria"}
+    ]
+  },
+  messaggio: "Maschera e circuito devono essere coerenti: l'aria espirata deve sempre avere una via d'uscita."
+};
+
+const T2 = {
+  situazione: "La NIV è partita bene: FR in calo, SpO2 in target, perdite basse. Adesso inizia la prima ora, quella che decide la riuscita della NIV. Ed è soprattutto infermieristica.",
+  ogni15: ["Frequenza respiratoria e uso dei muscoli accessori","Sincronia paziente–ventilatore","SpO2: target 88–92% nell'ipercapnico","Stato di coscienza"],
+  ventilatore: ["Perdite non intenzionali","Volume corrente espirato: 6–8 ml/kg di peso ideale","Pressioni"],
+  ega: ["EGA a 1–2 ore: il pH che non migliora è il segnale più importante","Nell'ipossiemico: punteggio HACOR a 1–2 ore (FC, pH, GCS, PaO2/FiO2, FR) per segnalare il rischio di fallimento"],
+  pause: ["Pause programmate per alimentazione, idratazione, igiene orale e ispezione cutanea, con ossigeno o alti flussi durante le pause","Svezzamento progressivo: prima di giorno, poi di notte"],
+  tempi: [
+    {t:"0 min",  fr:24, spo2:90, perdite:20, vte:"7", sinc:"Buona", gcs:"15", acc:"Ridotti"},
+    {t:"15 min", fr:25, spo2:91, perdite:20, vte:"7", sinc:"Buona", gcs:"15", acc:"Ridotti"},
+    {t:"30 min", fr:27, spo2:90, perdite:25, vte:"6", sinc:"Qualche asincronia", gcs:"15", acc:"Presenti"},
+    {t:"45 min", fr:30, spo2:89, perdite:30, vte:"5", sinc:"Asincronia frequente", gcs:"14", acc:"Marcati"},
+    {t:"60 min", fr:32, spo2:89, perdite:30, vte:"5", sinc:"Asincronia frequente", gcs:"13, sonnolento", acc:"Marcati"}
+  ],
+  ega2h: {ph:"7,22", phIngresso:"7,28", gcs:"12", spo2:89},
+  decisione: [
+    {v:"a", t:"La SpO2 è in target: stringo le cinghie per ridurre le perdite e proseguo", l:"bad", f:"La SpO2 in target nasconde il problema: il pH è peggiorato e la coscienza cala. Stringere le cinghie aumenta solo il rischio di lesioni."},
+    {v:"b", t:"Proseguo la NIV e ripeto l'EGA tra 2 ore", l:"bad", f:"Aspettare significa ritardare l'intubazione. Il fallimento va riconosciuto adesso."},
+    {v:"c", t:"Avviso subito il medico: pH peggiorato e GCS 12, criteri di fallimento secondo il piano concordato all'avvio", l:"ok", f:"Corretto: riconoscere il fallimento e non ritardare l'intubazione, che avviene in Rianimazione."}
+  ],
+  seguito: "Il caso continua: trasferimento in Rianimazione e, dopo uno svezzamento difficile, rientro in UTIR con tracheostomia e ventilatore.",
+  messaggio: "La NIV si vince nella prima ora: EGA a 1–2 ore e, se fallisce, nessun ritardo nell'intubazione."
+};
+
+const T3 = {
+  situazione: "Dopo uno svezzamento difficile in Rianimazione, il paziente rientra in UTIR con la tracheostomia e il ventilatore. Da qui riparte il lavoro dell'infermiere di Pneumologia.",
+  spiega: [
+    {h:"Il ventilatore sulla cannula", l:["Chi: svezzamento prolungato, BPCO grave, malattie neuromuscolari, ventilazione invasiva domiciliare","Circuito coerente con il ventilatore: doppio tubo, monotubo con valvola espiratoria, o monotubo a perdita intenzionale","Con la cuffia sgonfia il ventilatore va impostato per gestire la perdita"]},
+    {h:"Umidificazione", l:["Obbligatoria: la cannula esclude naso e bocca, che normalmente riscaldano e umidificano l'aria","HME se secrezioni scarse o durante gli spostamenti; umidificatore attivo se secrezioni dense o ventilazione continua","Mai HME e umidificatore attivo insieme; nell'umidificatore riscaldato acqua sterile"]},
+    {h:"Allarmi e sicurezza al letto", l:["Allarmi sempre attivi e udibili, con limiti personalizzati: pressione bassa/disconnessione, pressione alta, volume minuto basso, apnea","Sempre al letto: pallone autoespansibile con raccordo per la cannula, ossigeno, aspiratore funzionante, controcannula di riserva","Batterie cariche; ventilatore di riserva se il paziente dipende dal ventilatore per gran parte della giornata"]},
+    {h:"Il circuito è un sistema da proteggere", l:["Circuito sostenuto da un braccio o supporto, mai appeso alla cannula","Evitare disconnessioni inutili: ogni apertura è un'occasione di contaminazione","Circuiti sostituiti se sporchi o malfunzionanti, o secondo il fabbricante, non a intervalli arbitrari","Condensa drenata nel serbatoio, posto nel punto più declive, mai verso il paziente, con i DPI"]},
+    {h:"La tracheostomia ogni giorno", l:["Cura dello stoma e valutazione della cute","Cannula interna: pulizia o sostituzione secondo il tipo; pervietà verificata a ogni turno","Documentare secrezioni, stoma e complicanze","Il cambio cannula richiede personale addestrato, kit dedicato e protocollo"]},
+    {h:"Aspirazione", l:["Quando clinicamente indicata: rumori respiratori, desaturazione, aumento delle pressioni, secrezioni visibili, tosse inefficace","Circuito chiuso: meno interruzioni della ventilazione, ma non superiore in assoluto per la VAP","Pressione adeguata, durata limitata, sonda mai oltre la carena, monitoraggio continuo"]}
+  ],
+  voci: ["Circuito sostenuto","Umidificazione adeguata","Liquido dell'umidificatore","Condensa gestita","Allarmi attivi e udibili","Dotazione al letto"],
+  prove: [
+    {d:"Il paziente arriva con il circuito appeso alla cannula. Cosa fai?", o:[
+      {t:"Lo lascio così: negli spostamenti è più comodo", ok:false, f:"La trazione del circuito sposta la cannula e lede la stomia."},
+      {t:"Sostengo il circuito con il braccio porta-circuito", ok:true, f:"Corretto: il circuito non deve mai pesare sulla cannula."}]},
+    {d:"Ventilazione continua e secrezioni dense. Quale umidificazione?", o:[
+      {t:"Filtro HME", ok:false, f:"L'HME va bene con secrezioni scarse o durante gli spostamenti."},
+      {t:"Umidificatore attivo riscaldato", ok:true, f:"Corretto: secrezioni dense e ventilazione continua richiedono l'umidificazione attiva."},
+      {t:"HME e umidificatore attivo insieme, per sicurezza", ok:false, f:"Mai insieme: l'HME si satura e aumentano le resistenze."}]},
+    {d:"Devi riempire l'umidificatore riscaldato. Con cosa?", o:[
+      {t:"Soluzione fisiologica", ok:false, f:"Niente soluzioni saline o altri liquidi non indicati."},
+      {t:"Acqua sterile, secondo le istruzioni del dispositivo", ok:true, f:"Corretto."}]},
+    {d:"Nel circuito si è accumulata condensa. Cosa fai?", o:[
+      {t:"Sollevo il circuito per farla scorrere via", ok:false, f:"Così la condensa rischia di refluire verso il paziente."},
+      {t:"Apro il circuito e la svuoto nel lavandino", ok:false, f:"Ogni apertura del circuito è un'occasione di contaminazione e di desaturazione."},
+      {t:"La dreno nel serbatoio, posto nel punto più declive, indossando i DPI", ok:true, f:"Corretto: mai verso il paziente."}]},
+    {d:"Di notte gli allarmi del ventilatore suonano spesso. Cosa fai?", o:[
+      {t:"Abbasso il volume per far riposare il paziente", ok:false, f:"Gli allarmi devono restare sempre attivi e udibili."},
+      {t:"Li tengo attivi e udibili, con limiti personalizzati, e cerco la causa", ok:true, f:"Corretto: pressione bassa/disconnessione, pressione alta, volume minuto basso, apnea."}]},
+    {d:"Cosa deve esserci sempre al letto? Seleziona tutto ciò che serve.", multi:true, o:[
+      {t:"Pallone autoespansibile con raccordo per la cannula", ok:true},
+      {t:"Ossigeno", ok:true},
+      {t:"Aspiratore funzionante", ok:true},
+      {t:"Controcannula di riserva", ok:true},
+      {t:"Batterie del ventilatore cariche", ok:true},
+      {t:"Flacone di fisiologica per rabboccare l'umidificatore", ok:false}],
+      f:"Al letto: pallone con raccordo, ossigeno, aspiratore funzionante, controcannula di riserva, batterie cariche e, se il paziente dipende dal ventilatore, un ventilatore di riserva. L'umidificatore si riempie con acqua sterile."}
+  ],
+  messaggio: "Nel paziente ventilato via tracheostomia la sicurezza sta tra cannula e ventilatore: circuito sostenuto, umidificazione, allarmi attivi, pallone al letto."
+};
+
+const T6 = {
+  apertura: "Quando la tecnologia salva la vita, ma la sicurezza dipende anche dai nostri gesti.",
+  situazione: "Turno di notte in UTIR. Un infermiere sta lavorando tra il letto 4 e il letto 5. Guardate cosa fa.",
+  scena: [
+    {x:"circ", t:"Manipola il circuito respiratorio del paziente del letto 4"},
+    {x:"mon",  t:"Senza igiene delle mani, raggiunge il monitor del paziente accanto"},
+    {x:"pan",  t:"Tocca il pannello di controllo del ventilatore"},
+    {x:"can",  t:"Riposiziona la cannula nasale del paziente del letto 5"}
+  ],
+  varchi: [
+    {ok:true,  f:"Tra 1 e 2: dopo aver toccato il circuito del letto 4 e prima di passare al letto 5. È qui che la catena si interrompe per la prima volta: le mani portano i microrganismi da un paziente all'altro."},
+    {ok:false, f:"Tra 2 e 3: monitor e pannello sono nella stessa area del letto 5. Il problema non è qui: le mani erano già contaminate prima."},
+    {ok:true,  f:"Tra 3 e 4: prima di toccare l'interfaccia del paziente l'igiene delle mani è sempre necessaria, indipendentemente dai guanti."}
+  ],
+  spiega: [
+    {h:"Perché la UTIR è ad alto rischio", l:["Pazienti fragili: multimorbidità, immunosoppressione, antibiotici prolungati, barriere cutanee e mucose compromesse","Dispositivi invasivi: ventilazione, tracheostomie, accessi vascolari, cateteri","Manipolazioni frequenti: aspirazioni, circuiti, medicazioni","Microrganismi multiresistenti e colonizzazione"]},
+    {h:"Le vie di trasmissione", l:["Contatto diretto e indiretto, droplet respiratorie e, in contesti specifici, via aerea","Le mani del personale e le superfici contaminate sono i vettori più frequenti","Esposizione, colonizzazione e infezione sono tre cose diverse: non ogni contatto con un patogeno porta a una malattia"]},
+    {h:"I microrganismi che temiamo", l:["Pseudomonas aeruginosa: frequente nelle vie aeree dei ventilati, sviluppa resistenze durante la terapia","Klebsiella pneumoniae KPC: carbapenemasi, poche opzioni terapeutiche, trasmissione per contatto","Acinetobacter baumannii: sopravvive a lungo sulle superfici","Virus respiratori (influenza, SARS-CoV-2, RSV): precauzioni secondo la via di trasmissione"]},
+    {h:"Come si interrompe la catena", l:["Igiene delle mani nei momenti corretti","Uso appropriato dei DPI","Gestione asettica dei dispositivi","Consapevolezza del rischio in ogni gesto"]}
+  ],
+  corretta: ["Igiene delle mani","Indossare guanti monouso","Manipolare il circuito del letto 4","Togliere i guanti","Igiene delle mani","Indossare guanti nuovi","Spostarsi al letto 5"],
+  mescolaC: [3, 0, 5, 2, 6, 1, 4],
+  coltura: "Una coltura positiva non è automaticamente un'infezione: distinguere colonizzazione e infezione evita terapie inappropriate. La decisione terapeutica è del team multidisciplinare.",
+  messaggio: "Ogni contatto con un dispositivo, una superficie o un paziente è un anello della catena. Riconoscere il momento critico è il primo passo per interromperla."
+};
+
+const T8 = {
+  situazione: "In UTIR la prevenzione delle infezioni non è un'attività in più: è parte di ogni gesto assistenziale. E si fa in squadra.",
+  momenti: ["Prima del contatto con il paziente","Prima di una manovra asettica","Dopo l'esposizione a un liquido biologico","Dopo il contatto con il paziente","Dopo il contatto con ciò che sta attorno al paziente"],
+  spiega: [
+    {h:"I 5 momenti in UTIR", l:["Prima di gestire NIV e alti flussi: igiene delle mani prima di toccare interfaccia, circuito o paziente","Aspirazione: momento 2 prima, momento 3 subito dopo","Tracheostomia: prima della cura dello stoma, dopo aver tolto i guanti, prima di toccare un altro paziente o una superficie","I guanti non sostituiscono l'igiene delle mani; frizione alcolica come riferimento, acqua e sapone in caso di spore (Clostridioides difficile)"]},
+    {h:"Microrganismi multiresistenti", l:["Precauzioni da contatto: guanti e camice monouso, dispositivi dedicati, sequenza corretta di vestizione e svestizione","La colonizzazione da MDR va comunicata nei trasferimenti tra reparti e ospedali","Superfici e dispositivi vicini al paziente: disinfezione con prodotti validati, secondo patogeno e protocolli","Precauzioni proporzionate al patogeno e al contesto, valutate con il team infettivologico"]},
+    {h:"DPI e isolamento", l:["La scelta dipende da valutazione del rischio, patogeno, procedura e protocolli","Troppa protezione ha costi umani e organizzativi; troppo poca espone pazienti e operatori","Procedure respiratorie: valutazione del rischio secondo patogeno, contesto e protocollo locale"]},
+    {h:"Non solo respirazione", l:["CLABSI: igiene delle mani, barriere massimali all'inserzione, clorexidina cutanea, sito ottimale, rivalutazione quotidiana","CAUTI: il fattore di rischio principale è la durata; rivalutare ogni giorno e rimuovere appena possibile","Accessi vascolari: gestione asettica dei raccordi, tappi sterili, medicazioni intatte, set sostituiti secondo protocollo"]}
+  ],
+  dario: "La VAP e il suo bundle di prevenzione li presenta Dario.",
+  prove: [
+    {d:"Entri nella stanza: il paziente in NIV ha la maschera spostata e la SpO2 sta scendendo. Cosa fai?", mom:0, o:[
+      {t:"Riposiziono subito la maschera: è un'urgenza, l'igiene delle mani viene dopo", ok:false, f:"Anche nell'urgenza l'igiene delle mani viene prima di toccare l'interfaccia."},
+      {t:"Igiene delle mani, indosso i guanti e riposiziono la maschera", ok:true, f:"Corretto: igiene delle mani prima di toccare interfaccia, circuito o paziente; i guanti si indossano dopo, non al posto dell'igiene."},
+      {t:"Indosso i guanti e riposiziono la maschera: i guanti bastano", ok:false, f:"I guanti non sostituiscono l'igiene delle mani."}]},
+    {d:"Il paziente tracheostomizzato ha rumori respiratori e secrezioni visibili. Devi aspirarlo. Come inizi?", mom:1, o:[
+      {t:"Igiene delle mani, DPI, poi aspirazione con tecnica asettica", ok:true, f:"Corretto: l'aspirazione è una manovra asettica; prima igiene delle mani e DPI."},
+      {t:"Indosso i guanti sterili e aspiro: con i guanti l'igiene delle mani non serve", ok:false, f:"I guanti non sostituiscono l'igiene delle mani."},
+      {t:"Aspiro subito e faccio l'igiene delle mani alla fine", ok:false, f:"L'igiene delle mani va fatta prima: l'aspirazione è una manovra asettica."}]},
+    {d:"Hai finito l'aspirazione e tolto i guanti. Suona il campanello del letto accanto. Cosa fai?", mom:2, o:[
+      {t:"Vado subito: ho tolto i guanti, le mani sono pulite", ok:false, f:"Togliere i guanti non pulisce le mani: dopo l'esposizione a liquidi biologici serve l'igiene."},
+      {t:"Indosso guanti nuovi e vado", ok:false, f:"Guanti nuovi su mani non pulite non interrompono la catena."},
+      {t:"Igiene delle mani, indosso guanti nuovi e vado al letto accanto", ok:true, f:"Corretto: igiene delle mani subito dopo l'esposizione a liquidi biologici, poi guanti nuovi."}]},
+    {d:"Hai assistito un paziente con diarrea da Clostridioides difficile e ti sei tolto i guanti. Come fai l'igiene delle mani?", mom:-1, o:[
+      {t:"Lavaggio con acqua e sapone", ok:true, f:"Corretto: con le spore si usano acqua e sapone."},
+      {t:"Frizione con soluzione alcolica, come sempre", ok:false, f:"La soluzione alcolica non è efficace sulle spore."},
+      {t:"Non serve: avevo i guanti", ok:false, f:"I guanti non sostituiscono l'igiene delle mani."}]},
+    {d:"Il paziente colonizzato da Klebsiella pneumoniae KPC viene trasferito in un altro reparto. Cosa fai?", mom:-1, o:[
+      {t:"Non lo segnalo: è solo colonizzato, non infetto", ok:false, f:"Anche la colonizzazione da MDR va comunicata: è sicurezza del paziente e della comunità."},
+      {t:"Lo comunico chiaramente al reparto che lo riceve, come parte del passaggio di consegne", ok:true, f:"Corretto: la colonizzazione da MDR fa parte del passaggio di consegne."},
+      {t:"Lo segnalo solo se ha la febbre", ok:false, f:"La comunicazione non dipende dai sintomi: va fatta sempre."}]},
+    {d:"Il paziente ha il catetere vescicale da 5 giorni; ora è stabile, collaborante e si mobilizza. Cosa fai?", mom:-1, o:[
+      {t:"Lo lascio fino alla dimissione, così evito di ricateterizzarlo", ok:false, f:"Il rischio di CAUTI cresce con la durata."},
+      {t:"Lo sostituisco con uno nuovo per ridurre il rischio di infezione", ok:false, f:"Il fattore di rischio principale è la durata: va rimosso appena possibile, non sostituito."},
+      {t:"Valuto ogni giorno se è ancora necessario e, se non lo è, chiedo di rimuoverlo", ok:true, f:"Corretto: rivalutare ogni giorno ogni dispositivo invasivo."}]},
+    {d:"Devi aspirare a circuito aperto un paziente con sospetta infezione respiratoria virale. Come scegli i DPI?", mom:-1, o:[
+      {t:"Sempre la protezione massima, per qualsiasi paziente", ok:false, f:"Un eccesso di protezione ha costi umani e organizzativi."},
+      {t:"In base al patogeno, alla procedura e al protocollo aziendale", ok:true, f:"Corretto: valutazione del rischio, evitando sia la sottoprotezione sia la sovraprotezione."},
+      {t:"Bastano i guanti", ok:false, f:"Un difetto di protezione espone pazienti e operatori."}]}
+  ],
+  messaggio: "Ogni giorno, per ogni dispositivo invasivo: è ancora necessario? È il gesto preventivo più potente a disposizione dell'infermiere."
+};
+
+const T9 = {
+  situazione: "Osservate attentamente la postazione assistenziale. Riuscite a trovare le criticità prima di leggere le risposte?",
+  regole: ["Igiene delle mani nei momenti giusti","Uso corretto dei dispositivi di protezione","Conoscere i dispositivi in uso","Maneggiare i circuiti solo se necessario","Applicare tecniche asettiche appropriate","Seguire procedure validate di pulizia","Monitorare paziente e dispositivi","Riconoscere precocemente le complicanze","Documentare e comunicare i problemi","Collaborare sui bundle di prevenzione","Verificare l'attrezzatura d'emergenza","Aggiornarsi professionalmente"],
+  errori: [
+    {x:206, y:244, r:14, lx:200, ly:222, t:"Raccordo contaminato da secrezioni che aumentano, non rimosso né sostituito"},
+    {x:146, y:194, r:22, lx:104, ly:200, t:"Manipolazione del circuito senza igiene delle mani preventiva né DPI"},
+    {x:176, y:290, r:17, lx:140, ly:298, t:"Condensa non drenata nel serbatoio: a ogni inspirazione risale verso il paziente"},
+    {x:257, y:220, r:14, lx:282, ly:214, t:"Catheter mount staccato dalla tracheostomia: il paziente non riceve la ventilazione e la saturazione scende"},
+    {x:452, y:290, r:16, lx:478, ly:276, t:"Sondino di aspirazione sporco appoggiato accanto al materiale sterile: va gettato subito nel contenitore dei rifiuti a rischio infettivo"}
+  ],
+  secondi: 10,
+  messaggio: "Il dispositivo non basta. La sicurezza la creiamo noi."
+};
+
+const CASI = {
+  cA: {
+    titolo: "Caso A · H.N., 46 anni",
+    curve: ["secrezioni","ostruzione","perdite","asincronia"],
+    sotto: "SLA a esordio bulbare: dalla NIV alla ventilazione invasiva",
+    storia: ["Donna di 46 anni, mai fumatrice. SLA a esordio bulbare con successiva generalizzazione.","Gozzo nodulare: grosso nodulo tiroideo sinistro che devia la trachea e ne riduce il calibro a 11 mm.","Ricovero per dispnea e desaturazione; focolaio infettivo polmonare trattato con antibiotici e corticosteroidi. Atelettasia subtotale del lobo inferiore sinistro.","NIV con interfacce e modalità diverse: non tollerata. Tracheostomia accettata dalla paziente, buon adattamento al ventilatore.","Dimessa a domicilio stabile; PEG confezionata il mese successivo."],
+    scheda: [["Diagnosi","SLA bulbare"],["Trachea","Deviata, 11 mm"],["Polmone","Atelettasia LIS"],["Ventilazione","NIV non tollerata → tracheostomia"]],
+    ega: [["pH","7,52"],["pCO2","57"],["pO2","129"],["HCO3-","46,5"]],
+    egaNota: "EGA in O2 3 L/min, dopo la risoluzione dell'infezione",
+    punti: [
+      {h:"Fallimento della NIV", l:["Monitoraggio dell'adattamento clinico ed emogasanalitico","pH 7,52 e pCO2 57 mmHg con compenso metabolico già in atto e iperossia relativa da O2 non controllato","Segni di intolleranza da interessamento bulbare: scarsa tenuta delle vie aeree superiori, asincronie, affaticamento"]},
+      {h:"Trachea e cannula", l:["Trachea deviata e ridotta di calibro (11 mm) dal grosso nodulo tiroideo sinistro","Aspetto cruciale nella gestione post-procedurale e nella scelta e nel controllo della cannula"]},
+      {h:"Tracheostomia nuova e ventilazione invasiva", l:["Cura dello stoma nelle prime giornate","Controllo della pressione della cuffia","Umidificazione attiva","Broncoaspirazione atraumatica, fondamentale nella SLA per la tosse inefficace"]},
+      {h:"Disventilazione e infezioni", l:["Monitoraggio delle secrezioni","Gestione posturale","Quadro polmonare complesso: atelettasia subtotale del LIS e pregresso focolaio al LID"]},
+      {h:"Comunicazione", l:["Paziente vigile, deficit bulbare grave, neo-tracheostomizzata","Strategia infermieristica di comunicazione alternativa, prima e dopo la procedura"]},
+      {h:"Nutrizione e domicilio", l:["Addestramento del caregiver sulla gestione integrata di cannula, ventilatore domiciliare e PEG","Continuità assistenziale"]}
+    ],
+    prove: [
+      {d:"EGA in O2 3 L/min: pH 7,52, pCO2 57, pO2 129, HCO3- 46,5. Cosa noti?", o:[
+        {t:"La pO2 è alta: l'ossigenazione è ottima, si può lasciare l'ossigeno com'è", ok:false, f:"Una pO2 di 129 in questa paziente indica iperossia relativa da O2 non controllato."},
+        {t:"Compenso metabolico già in atto e iperossia relativa: l'ossigeno va titolato e il quadro segnalato", ok:true, f:"Corretto: HCO3- 46,5 indica un compenso metabolico già in atto; la pO2 129 un'iperossia relativa."},
+        {t:"Sono valori nella norma: si prosegue senza modifiche", ok:false, f:"Non sono valori normali: c'è un compenso metabolico e un eccesso di ossigeno."}]},
+      {d:"In NIV la paziente ha perdite continue, asincronie e si affatica. Cosa fai?", o:[
+        {t:"La tranquillizzo e le spiego il funzionamento del dispositivo; se l'intolleranza persiste, segnalo al medico i segni di fallimento", ok:true, f:"Corretto: nella SLA bulbare la scarsa tenuta delle vie aeree superiori è un segno di fallimento da riconoscere presto."},
+        {t:"Fisso la maschera il più possibile per eliminare le perdite", ok:false, f:"Le perdite qui dipendono dall'interessamento bulbare, non solo dalla maschera."},
+        {t:"Sospendo la NIV e metto l'ossigeno ad alti flussi senza avvisare", ok:false, f:"Le decisioni sulla ventilazione si prendono con il medico."}]},
+      {d:"Dopo la tracheotomia: la trachea è deviata e stretta (11 mm) dal nodulo tiroideo. Su cosa poni più attenzione?", o:[
+        {t:"Solo sulla medicazione dello stoma", ok:false, f:"La medicazione conta, ma qui la criticità principale è la cannula."},
+        {t:"Nessuna attenzione particolare: la cannula standard va bene per tutti", ok:false, f:"La deviazione e la riduzione di calibro della trachea rendono cruciali la scelta e il controllo della cannula."},
+        {t:"Sul controllo della cannula e del suo corretto posizionamento, reso più delicato dalla trachea deviata e stretta", ok:true, f:"Corretto: è l'aspetto cruciale nella gestione post-procedurale."}]},
+      {d:"La paziente desatura, si sentono secrezioni e la tosse è inefficace. Sospetti un tappo di muco. Cosa fai?", spo2:true, o:[
+        {t:"Aumento l'ossigeno e rivaluto tra un'ora", ok:false, f:"Il problema è l'ostruzione: l'ossigeno da solo non la risolve."},
+        {t:"Aspetto il giro del medico", ok:false, f:"Un tappo di muco va trattato subito."},
+        {t:"Avviso il medico e aspiro subito con tecnica atraumatica; se la cannula è ostruita sostituisco la controcannula di riserva", ok:true, f:"Corretto: nella SLA la tosse è inefficace; l'aspirazione è fondamentale e la controcannula di riserva deve essere sempre al letto."}]},
+      {d:"La paziente è vigile, con deficit bulbare grave e appena tracheostomizzata. Come comunichi con lei?", o:[
+        {t:"Rimando la comunicazione a quando potrà parlare", ok:false, f:"La comunicazione va garantita prima e dopo la procedura."},
+        {t:"Uso una strategia di comunicazione alternativa concordata con lei, prima e dopo la procedura", ok:true, f:"Corretto: è una paziente vigile, e la relazione fa parte dell'assistenza."},
+        {t:"Le faccio domande aperte e aspetto che risponda a voce", ok:false, f:"Con un deficit bulbare grave e la cannula, la voce non è un canale affidabile."}]},
+      {d:"Si prepara la dimissione a domicilio. Cosa deve imparare il caregiver?", o:[
+        {t:"La gestione integrata di cannula tracheostomica, ventilatore domiciliare e PEG", ok:true, f:"Corretto: è la base della continuità assistenziale."},
+        {t:"Solo la gestione della PEG", ok:false, f:"Cannula e ventilatore sono altrettanto importanti."},
+        {t:"Niente: a domicilio se ne occupa l'assistenza domiciliare", ok:false, f:"Il caregiver è presente 24 ore su 24: va addestrato prima della dimissione."}]}
+    ],
+    messaggio: "Nella SLA bulbare fanno la differenza tre cose: riconoscere presto il fallimento della NIV, controllare con attenzione la cannula e preparare il caregiver."
+  },
+  cB: {
+    titolo: "Caso B · T.C., 72 anni",
+    curve: ["autopeep","perdite","asincronia","secrezioni"],
+    sotto: "BPCO ed enfisema: riacutizzazione infettiva e NIV prolungata",
+    storia: ["Uomo di 72 anni, ex forte fumatore, allergia ai FANS. Insufficienza respiratoria cronica in O2 2 L/min e NIV domiciliare da 4 anni; cardiopatia ischemica, diabete tipo 2, ipertensione.","Trasferito da un centro di riabilitazione per peggioramento degli scambi. TC: consolidamenti basali bilaterali, enfisema panlobulare.","Tampone faringeo positivo per P. aeruginosa; emocolture, urinocoltura e tampone CRE negativi; PCR 24,7 mg/L, PCT 0,09.","Terapia steroidea, aerosolterapia, NIV ottimizzata; nutrizione con sondino nasogastrico.","Ulcere al ponte nasale da interfaccia: protocollo di rotazione delle interfacce. Sindrome da allettamento: presidi antidecubito.","Rimosso il sondino con deglutizione adeguata; dimesso stabile."],
+    scheda: [["Diagnosi","BPCO, enfisema"],["Microbiologia","P. aeruginosa (tampone faringeo)"],["Comorbidità","Diabete tipo 2, cardiopatia"],["Dispositivi","NIV, sondino nasogastrico"]],
+    ega: [["pH","7,43"],["pCO2","70"],["pO2","65"],["HCO3-","46,5"]],
+    egaNota: "EGA in FiO2 28% all'ingresso",
+    rotazione: ["Oronasale","Total face","Olive nasali, secondo tolleranza"],
+    punti: [
+      {h:"Rotazione delle interfacce", l:["Lesioni da decubito: ulcere al ponte nasale","Alternanza programmata di maschere diverse (oronasale, total face, olive nasali secondo tolleranza)","Scaricare i punti di pressione senza interrompere il supporto ventilatorio"]},
+      {h:"Cute e cinghie", l:["Medicazioni barriera: idrocolloidi sottili o schiume","Corretto tensionamento dei sistemi di fissaggio: bilanciare la riduzione delle perdite con la perfusione dei tessuti"]},
+      {h:"Secrezioni e broncodilatazione", l:["Aerosolterapia ottimale durante la NIV, sincronizzata o integrata nel circuito","Clearance mucociliare in un paziente con focolai broncopneumonici e colonizzazione da Pseudomonas"]},
+      {h:"Sondino nasogastrico e maschera", l:["Rischio di perdite d'aria dal bordo della maschera","Rischio di ulcere narinali e alari","Fino allo svezzamento nutrizionale e alla valutazione della disfagia (consistenze cremose e liquidi)"]},
+      {h:"Sindrome da allettamento", l:["Mobilizzazione precoce","Prevenzione delle lesioni sacrali e talloniere: presidi antidecubito","Gestione della continenza e del rischio infettivo"]},
+      {h:"Metabolismo e infezioni", l:["Monitoraggio glicemico stretto: diabete tipo 2 scompensato dalla terapia steroidea","Misure di isolamento e igiene per la presenza di P. aeruginosa"]}
+    ],
+    prove: [
+      {d:"Tampone faringeo positivo per P. aeruginosa; emocolture e urinocoltura negative, PCT 0,09. Cosa significa per te?", o:[
+        {t:"Possibile colonizzazione: applico isolamento e igiene, la decisione terapeutica è del team", ok:true, f:"Corretto: colonizzazione e infezione sono cose diverse, ma le misure di isolamento e igiene servono comunque."},
+        {t:"È un'infezione: serve subito l'antibiotico", ok:false, f:"Una coltura positiva non è automaticamente un'infezione; la terapia la decide il team."},
+        {t:"Nessuna precauzione: le emocolture sono negative", ok:false, f:"La presenza di Pseudomonas richiede comunque isolamento e igiene."}]},
+      {d:"Devi somministrare l'aerosolterapia durante la NIV. Come la fai?", o:[
+        {t:"La rimando a quando la NIV sarà sospesa", ok:false, f:"La broncodilatazione serve proprio durante la fase acuta."},
+        {t:"Tolgo la maschera, faccio l'aerosol con la mascherina e poi rimetto la NIV", ok:false, f:"Interrompere la ventilazione non è la modalità ottimale."},
+        {t:"Con il nebulizzatore sincronizzato o integrato nel circuito, senza interrompere la ventilazione", ok:true, f:"Corretto: è la somministrazione ottimale in corso di NIV."}]},
+      {d:"Il paziente in NIV ha anche il sondino nasogastrico. Cosa sorvegli?", o:[
+        {t:"Perdite d'aria dal bordo della maschera e lesioni narinali e alari da sondino", ok:true, f:"Corretto: il sondino interferisce con la tenuta e crea nuovi punti di pressione."},
+        {t:"Niente: il sondino non interferisce con la maschera", ok:false, f:"Il sondino passa sotto il bordo della maschera: perdite e lesioni sono frequenti."},
+        {t:"Tolgo il sondino per migliorare la tenuta", ok:false, f:"Il sondino serve per la nutrizione: si rimuove con lo svezzamento nutrizionale e la valutazione della disfagia."}]},
+      {d:"Il sondino viene rimosso e la deglutizione è adeguata. Come riprende l'alimentazione?", o:[
+        {t:"Dieta libera da subito", ok:false, f:"Dopo un periodo con il sondino il passaggio va fatto per gradi."},
+        {t:"Passaggio graduale a consistenze cremose e liquidi, dopo la valutazione della disfagia", ok:true, f:"Corretto."},
+        {t:"Si prosegue solo con la nutrizione parenterale", ok:false, f:"Con una deglutizione adeguata si torna all'alimentazione per bocca."}]},
+      {d:"Il paziente è allettato da giorni. Cosa attivi?", o:[
+        {t:"Presidi antidecubito solo quando compare la prima lesione", ok:false, f:"La prevenzione va attivata prima."},
+        {t:"Mobilizzazione precoce e presidi antidecubito per sacro e talloni", ok:true, f:"Corretto: si previene la sindrome da allettamento."},
+        {t:"Riposo assoluto finché non è svezzato dalla NIV", ok:false, f:"L'immobilità aumenta lesioni e complicanze."}]},
+      {d:"È in terapia steroidea sistemica e ha il diabete tipo 2. Cosa monitori?", o:[
+        {t:"Niente di diverso dal solito", ok:false, f:"Lo steroide scompensa il diabete."},
+        {t:"La glicemia solo al mattino a digiuno", ok:false, f:"Lo steroide alza la glicemia soprattutto nel corso della giornata: un solo controllo non basta."},
+        {t:"Monitoraggio glicemico stretto: lo steroide scompensa il diabete", ok:true, f:"Corretto."}]}
+    ],
+    messaggio: "Nella NIV prolungata la prevenzione è quotidiana: rotazione delle interfacce, cute protetta, mobilizzazione e controllo delle infezioni."
+  }
+};
+
+const T10 = {
+  caso1: {
+    scenario: "Paziente di 72 anni, BPCO grave in riacutizzazione, insufficienza respiratoria ipercapnica. Avviata NIV con maschera oronasale. Durante il turno: perdite frequenti, necessità di riposizionamento ripetuto, secrezioni presenti, igiene personale da assistere.",
+    domanda: "Quali azioni infermieristiche sono prioritarie per la sicurezza respiratoria e la prevenzione delle infezioni?",
+    o: [
+      {t:"Continuare a riposizionare la maschera frequentemente senza ulteriori valutazioni", ok:false, f:"Approccio reattivo, non strutturato: non affronta la causa delle perdite né il rischio infettivo."},
+      {t:"Valutare la causa delle perdite, ottimizzare l'interfaccia, eseguire l'igiene delle mani prima e dopo ogni contatto, proteggere cute e mucose", ok:true, f:"Corretto: approccio clinico integrato, cioè efficacia della NIV, prevenzione delle infezioni e protezione cutanea."},
+      {t:"Sostituire la maschera con un'altra interfaccia senza valutazione clinica", ok:false, f:"La scelta dell'interfaccia richiede una valutazione clinica e medica: non è una decisione infermieristica autonoma."},
+      {t:"Interrompere la NIV per l'igiene del paziente senza comunicarlo al medico", ok:false, f:"L'interruzione non programmata della NIV nell'insufficienza ipercapnica può essere pericolosa."}
+    ]
+  },
+  caso2: {
+    scenario: "Paziente con cannula tracheostomica, secrezioni abbondanti, colonizzazione nota da Pseudomonas aeruginosa multiresistente. L'infermiere deve eseguire l'aspirazione delle secrezioni e poi la cura dell'interfaccia respiratoria.",
+    domanda: "Qual è la sequenza assistenziale più sicura? Tocca i passaggi nell'ordine giusto.",
+    sequenza: ["Igiene delle mani","Indossare i DPI","Valutazione clinica","Aspirazione","Gestione e documentazione"],
+    mescola: [3, 0, 4, 2, 1],
+    nota: "Colonizzazione ≠ infezione. La presenza di Pseudomonas nelle colture non implica automaticamente un'infezione attiva: la decisione terapeutica appartiene al team, guidata dal contesto clinico complessivo."
+  },
+  checklist: ["Identificazione del paziente e valutazione clinica iniziale del turno","Dispositivi respiratori verificati: impostazioni, allarmi, integrità del circuito","Interfaccia e raccordi integri, privi di contaminazione visibile","Secrezioni valutate; umidificazione adeguata garantita","Precauzioni infettivologiche appropriate al paziente e al patogeno","Igiene orale eseguita secondo protocollo","Integrità cutanea valutata (stoma, zona interfaccia, punti di pressione)","Necessità dei dispositivi invasivi rivalutata (CVC, CVU, tracheostomia)","Elevazione della testata valutata e documentata","Criticità rilevate documentate nella cartella infermieristica e comunicate al team"],
+  notaCheck: "La checklist non sostituisce il ragionamento clinico: è uno strumento per garantire che nessun elemento essenziale venga dimenticato nei momenti di alta pressione assistenziale. Va adattata alle procedure operative aziendali.",
+  messaggio: "In UTIR, la prevenzione delle infezioni non è un'attività in più. È parte di ogni gesto assistenziale."
+};
+
+const T11 = {
+  titolo: "Il dispositivo non basta. La sicurezza la creiamo noi.",
+  punti: [
+    {h:"La tecnologia sostiene il respiro", t:"Ventilatori, NIV, HFNC e dispositivi avanzati sono strumenti salvavita. La loro efficacia dipende dalla competenza di chi li gestisce."},
+    {h:"Le buone pratiche prevengono le complicanze", t:"Igiene delle mani, gestione asettica, bundle di prevenzione e comunicazione efficace sono le armi più potenti contro le infezioni correlate all'assistenza."},
+    {h:"La competenza infermieristica protegge il paziente", t:"La formazione continua, il ragionamento clinico e l'attenzione ai dettagli fanno la differenza tra un'assistenza sicura e una potenzialmente rischiosa."}
+  ],
+  citazione: "In UTIR, la prevenzione delle infezioni non è un'attività in più. È parte di ogni gesto assistenziale."
+};
+
+const T5 = {
+  situazione: "Maschera o cannula: ogni dispositivo che appoggia sulla cute può causare una lesione da pressione. Le lesioni da decubito si prevengono quasi sempre con gesti infermieristici semplici e ripetuti.",
+  spiega: [
+    {h:"Lesioni da maschera", l:["Sedi: dorso del naso (la più frequente), zigomi, mento, fronte, dietro le orecchie e nuca per le cinghie","Compaiono nel 5–20% dei pazienti in NIV acuta; il rischio cresce con le ore di uso continuo","Cause: misura sbagliata, cinghie strette per compensare le perdite, edema, cute umida, malnutrizione"]},
+    {h:"Prevenzione", l:["Alternanza programmata tra oronasale e total face, che appoggia sul perimetro del viso e lascia scarico il dorso del naso","Misura scelta con la guida del produttore","Idrocolloide o schiuma profilattica dal primo giorno","Ispezione ogni 2–4 ore sollevando la maschera; cute detersa e asciutta; pause programmate"]},
+    {h:"Se compare una lesione", l:["Stadiarla secondo la classificazione NPIAP/EPUAP","Passare a un'interfaccia che non appoggi sulla lesione","Documentare"]},
+    {h:"Lesioni da cannula", l:["Sedi: bordo della stomia sotto la flangia, collo sotto il laccio","Cause: trazione del circuito, flangia non centrata, laccio troppo stretto o troppo lento, collo edematoso o obeso","Prevenzione: circuito sostenuto, flangia centrata e controllata a ogni turno, laccio che lascia passare un dito, schiuma sotto la flangia, cannula tenuta ferma durante i riposizionamenti","In una meta-analisi su pazienti critici, i pacchetti di prevenzione hanno ridotto le lesioni da tracheostomia dal 17% al 3,5%"]}
+  ],
+  zone: [
+    {id:"fronte", n:"Fronte", f:"Appoggio del supporto frontale, da cui partono le cinghie che girano dietro la testa."},
+    {id:"naso", n:"Dorso del naso", f:"Il bordo superiore della maschera appoggia qui: è la sede più frequente."},
+    {id:"zigomi", n:"Zigomi", f:"Il bordo del cuscinetto preme sugli zigomi, soprattutto se le cinghie sono strette; da qui partono le cinghie che passano sopra le orecchie."},
+    {id:"mento", n:"Mento", f:"Il bordo inferiore della maschera appoggia sul mento; da qui partono le cinghie che girano dietro la testa, sotto le orecchie."},
+    {id:"orecchie", n:"Attacco delle orecchie e nuca", f:"Le cinghie che partono dagli zigomi passano sopra l'attacco delle orecchie; dietro la testa girano le altre: si dimenticano facilmente perché non si vedono."}
+  ],
+  lesione: {d:"Sollevando la maschera durante l'ispezione, vedi un'area arrossata sul dorso del naso. Cosa fai? Seleziona tutto ciò che serve.", o:[
+    {t:"Stadio la lesione secondo la classificazione NPIAP/EPUAP", ok:true},
+    {t:"Passo a un'interfaccia che non appoggi sulla lesione", ok:true},
+    {t:"Documento", ok:true},
+    {t:"Copro con una garza e proseguo con la stessa maschera", ok:false},
+    {t:"Rimando la valutazione al turno successivo", ok:false}],
+    f:"Stadiare, cambiare interfaccia verso una che non appoggi sulla lesione, documentare."},
+  medicazione: [
+    "Igiene delle mani prima della cura dello stoma",
+    "Tenere ferma la cannula per tutta la procedura: in due, oppure da soli usando entrambe le mani o un supporto",
+    "Valutare lo stoma: arrossamento, macerazione, secrezioni, sanguinamento, granulazioni, segni di infezione",
+    "Detergere con fisiologica dall'interno verso l'esterno",
+    "Asciugare accuratamente",
+    "Medicazione preformata a Y o schiuma, mai garza tagliata; film barriera se la cute è macerata",
+    "Cambiare il laccio tenendo sempre ferma la cannula, lasciando passare un dito",
+    "Documentare lo stato della stomia"
+  ],
+  mescola: [4, 1, 6, 0, 7, 3, 5, 2],
+  quando: "Almeno una volta al giorno e ogni volta che la medicazione è bagnata o sporca.",
+  messaggio: "Le lesioni da maschera e da cannula sono lesioni da decubito: si prevengono con misura giusta, protezione della cute, ispezione e medicazione regolari."
+};
+</script>
+
+<script>
+{
+const app = document.getElementById("app");
+document.getElementById("versione").textContent = VERSIONE;
+const PUBBLICO = new URLSearchParams(location.search).get("pubblico") === "1";
+if (PUBBLICO) document.getElementById("vaiHome").textContent = "Domande";
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const li = a => a.map(x => `<li>${esc(x)}</li>`).join("");
+const fig = (k, cap) => IMG[k] ? `<figure><img src="${IMG[k]}" alt="${esc(cap)}" loading="lazy"><figcaption>${esc(cap)}</figcaption></figure>` : "";
+const gal = list => `<div class="gal">${list.map(([k, c]) => fig(k, c)).join("")}</div>`;
+const colore = chi => chi === "Dario" ? "var(--dario)" : chi === "Andrea" ? "var(--andrea)" : "linear-gradient(var(--andrea),var(--dario))";
+const ridotto = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const FLUSSO = "#6fe3c8";
+const CURVE = {
+  normale: {n:"Normale", s:55,
+    p: x => `L${x+8} 80 L${x+14} 28 L${x+44} 30 L${x+50} 80 L${x+100} 80`,
+    f: x => `L${x+8} 55 L${x+13} 12 C${x+22} 22 ${x+36} 38 ${x+44} 44 L${x+50} 55 L${x+52} 98 C${x+62} 74 ${x+76} 58 ${x+92} 55 L${x+100} 55`,
+    vede:"In inspirazione il flusso sale rapido e poi decelera; in espirazione c'è un picco negativo che torna a zero prima del respiro successivo.",
+    fa:"È il riferimento con cui confrontare le altre curve."},
+  autopeep: {n:"Auto-PEEP", s:66,
+    p: x => `L${x+2} 80 L${x+6} 28 L${x+36} 30 L${x+42} 80 L${x+100} 80`,
+    f: x => `L${x+3} 12 C${x+12} 22 ${x+28} 38 ${x+36} 44 L${x+40} 55 L${x+42} 98 C${x+54} 80 ${x+80} 70 ${x+100} 66`,
+    vede:"Il flusso espiratorio non torna a zero prima del respiro successivo: l'aria resta intrappolata nei polmoni.",
+    fa:"Tipica della BPCO con espirazione prolungata. Va segnalata al medico: l'impostazione del ventilatore va rivista."},
+  secrezioni: {n:"Secrezioni", s:55,
+    p: x => `L${x+8} 80 L${x+14} 28 L${x+20} 33 L${x+26} 27 L${x+32} 33 L${x+38} 27 L${x+44} 30 L${x+50} 80 L${x+58} 77 L${x+66} 83 L${x+74} 77 L${x+82} 83 L${x+100} 80`,
+    f: x => `L${x+8} 55 L${x+13} 12 L${x+18} 24 L${x+22} 18 L${x+27} 30 L${x+31} 26 L${x+36} 38 L${x+40} 36 L${x+44} 44 L${x+50} 55 L${x+52} 98 L${x+56} 84 L${x+60} 90 L${x+64} 74 L${x+68} 80 L${x+73} 66 L${x+77} 70 L${x+83} 60 L${x+88} 62 L${x+94} 56 L${x+100} 55`,
+    vede:"Oscillazioni a dente di sega sulle curve, soprattutto sul flusso: secrezioni nelle vie aeree o condensa nel circuito.",
+    fa:"Valutare l'aspirazione e drenare la condensa nel serbatoio."},
+  perdite: {n:"Perdite", s:48,
+    p: x => `L${x+8} 80 L${x+16} 36 L${x+44} 36 L${x+50} 80 L${x+100} 80`,
+    f: x => `L${x+8} 48 L${x+15} 18 C${x+24} 24 ${x+36} 28 ${x+44} 30 L${x+50} 40 L${x+52} 80 C${x+62} 64 ${x+76} 52 ${x+92} 48 L${x+100} 48`,
+    vede:"Il flusso inspiratorio non decelera come dovrebbe, quello espiratorio è ridotto e la curva non torna a zero: parte dell'aria esce dal sistema.",
+    fa:"Controllare interfaccia, cuffia della cannula e raccordi."},
+  ostruzione: {n:"Ostruzione", s:55,
+    p: x => `L${x+8} 80 L${x+11} 14 L${x+16} 28 L${x+44} 30 L${x+50} 80 L${x+100} 80`,
+    f: x => `L${x+8} 55 L${x+14} 34 C${x+22} 38 ${x+36} 44 ${x+44} 48 L${x+50} 55 L${x+53} 74 C${x+66} 66 ${x+82} 60 ${x+96} 56 L${x+100} 55`,
+    vede:"Il flusso è ridotto sia in inspirazione sia in espirazione e la pressione ha un picco più alto: possibile tappo di muco o cannula ostruita.",
+    fa:"Avvisare il medico e aspirare subito; se la cannula è ostruita, sostituire la controcannula di riserva."},
+  asincronia: {n:"Asincronia", s:55,
+    p: x => `L${x+8} 80 L${x+14} 28 L${x+44} 30 L${x+50} 80 L${x+72} 80 L${x+75} 86 L${x+79} 80 L${x+100} 80`,
+    f: x => `L${x+8} 55 L${x+13} 12 C${x+22} 22 ${x+36} 38 ${x+44} 44 L${x+50} 55 L${x+52} 98 C${x+62} 74 ${x+72} 60 ${x+74} 58 L${x+76} 47 L${x+79} 57 C${x+84} 56 ${x+90} 55 ${x+92} 55 L${x+100} 55`,
+    vede:"Piccole deflessioni durante l'espirazione senza un respiro erogato: il paziente prova a inspirare ma il ventilatore non risponde (sforzi inefficaci).",
+    fa:"Osservare il paziente e segnalare al medico: va rivista l'impostazione del trigger."}
+};
+const onda = (tipo = "p", k = "normale") => {
+  const C = CURVE[k] || CURVE.normale; let x = 0;
+  let d = tipo === "p" ? "M0 80" : `M0 ${C.s}`;
+  for (let i = 0; i < 12; i++) { d += " " + (tipo === "p" ? C.p(x) : C.f(x)); x += 100; }
+  const zero = tipo === "f" ? `<path d="M0 55 H1200" stroke="#24343b" stroke-width="1" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>` : "";
+  return `<svg viewBox="0 0 1200 110" preserveAspectRatio="none" aria-hidden="true">${zero}<path d="${d}" fill="none" stroke="${tipo === "p" ? "var(--fr)" : FLUSSO}" stroke-width="3" vector-effect="non-scaling-stroke"/></svg>`;
+};
+const piatta = y => `<svg viewBox="0 0 100 110" preserveAspectRatio="none" style="width:100%" aria-hidden="true"><path d="M0 ${y} H100" stroke="var(--soft)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+const curve = (run, k = "normale", alta) => `<div class="curve" data-k="${k}"><div class="trace${run ? " run" : ""}${alta ? " alta" : ""}" data-t="p"><span class="lab">Pressione · Paw cmH2O</span>${run ? onda("p", k) : piatta(80)}</div>
+  <div class="trace${run ? " run" : ""}${alta ? " alta" : ""}" data-t="f"><span class="lab" style="color:${FLUSSO}">Flusso · L/min</span>${run ? onda("f", k) : piatta(55)}</div></div>`;
+const cambiaCurva = (box, k) => box.querySelectorAll(".trace").forEach(tr => { tr.classList.remove("run"); tr.querySelector("svg").outerHTML = onda(tr.dataset.t, k); void tr.offsetWidth; tr.classList.add("run"); });
+
+function home() {
+  if (PUBBLICO) {
+    app.innerHTML = `<section class="home">
+      <div class="intro">
+        <h1>Rispondi dal tuo cellulare</h1>
+        <p class="lead">Tocca l'esercitazione indicata in sala: vedrai subito sul tuo schermo se la risposta è corretta.</p>
+        <div class="who"><span><i style="background:var(--andrea)"></i>Andrea Fiume</span><span><i style="background:var(--dario)"></i>Dario D'Amato</span></div>
+      </div>
+      <ol class="list">${PROVE_PUBBLICO.map(p => `<li><button class="item on" type="button" data-id="${p.id}" data-passo="${p.passo}">
+        <span class="min">#${esc(p.n)}</span><span class="bar" style="background:${colore(p.chi)}"></span>
+        <span><span class="tt">${esc(p.titolo)}</span><br><span class="sub">${esc(p.sub)}</span></span>
+        <span class="st">Rispondi</span></button></li>`).join("")}</ol>
+    </section>`;
+    app.querySelectorAll(".item.on").forEach(b => b.onclick = () => vai(b.dataset.id, +b.dataset.passo));
+    return;
+  }
+  app.innerHTML = `<section class="home">
+    <div class="intro">
+      <h1>Dispositivi, ventilazione e sicurezza del paziente in UTIR</h1>
+      <p class="lead">Un percorso interattivo in ${SCALETTA.length} tappe, dal paziente BPCO in NIV fino al domicilio. Si avanza con le frecce della tastiera o con i pulsanti.</p>
+      <div class="who"><span><i style="background:var(--andrea)"></i>Andrea Fiume</span><span><i style="background:var(--dario)"></i>Dario D'Amato</span><span>Circa 40 minuti</span></div>
+      <p class="note">Casi clinici costruiti a scopo didattico.</p>
+    </div>
+    <ol class="list">${SCALETTA.map(s => `<li><button class="item${s.pronta ? " on" : ""}" type="button" data-id="${s.id}" ${s.pronta ? "" : "disabled"}>
+      <span class="min">${esc(s.min)} min</span><span class="bar" style="background:${colore(s.chi)}"></span>
+      <span><span class="tt">${esc(s.titolo)}</span><br><span class="sub">${esc(s.sub)}</span></span>
+      <span class="st">${s.pronta ? "Apri" : "In costruzione"}</span></button></li>`).join("")}</ol>
+  </section>`;
+  app.querySelectorAll(".item.on").forEach(b => b.onclick = () => vai(b.dataset.id, 0));
+}
+
+/* ---------- Tappa 1 ---------- */
+const PASSI = ["Situazione", "Spiega", "Simula", "Messaggio"];
+const monitor = (fr, spo2, run, extra) => `<div class="mon" id="mon">
+  <div class="monhead"><span>Monitor · letto 4</span><span>${run ? "NIV in corso" : "NIV non avviata"}</span></div>
+  ${curve(run)}
+  <div class="nums">
+    <div class="n fr"><small>FR atti/min</small><span class="num" id="vFr">${fr}</span></div>
+    <div class="n spo2"><small>SpO2 %</small><span class="num" id="vSp">${spo2}</span></div>
+    <div class="n"><small>Perdite</small><span class="num" id="vLk" style="font-size:clamp(26px,3vw,34px)">—</span><div class="leak"><b id="lk"></b></div></div>
+  </div>
+  ${extra || ""}
+</div>`;
+
+function t1(passo) {
+  const steps = `<div class="steps">${PASSI.map((p, i) => `<span class="${i === passo ? "now" : ""}">${i + 1}. ${p}</span>`).join("")}</div>`;
+  let body = "";
+  if (passo === 0) {
+    const e = T1.ingresso;
+    body = `<div class="stage"><div class="text">${steps}<h2>Avvio della NIV</h2><p class="lead">${esc(T1.paziente)}</p>
+      <p>Cosa serve sapere prima di toccare la maschera?</p></div>
+      ${monitor(e.fr, e.spo2, false, `<div class="ega"><div><small>pH</small><b>${e.ph}</b></div><div><small>PaCO2 mmHg</small><b>${e.paco2}</b></div><div><small>SpO2</small><b>${e.spo2}%</b></div><div><small>FiO2</small><b>${esc(e.nota)}</b></div></div>`)}</div>`;
+  } else if (passo === 1) {
+    body = `<div class="stage solo"><div class="text">${steps}<h2>Prima di partire</h2>
+      <div class="cols">
+        <div class="card"><h3>Indicazioni</h3><ul>${li(T1.indicazioni)}</ul></div>
+        <div class="card"><h3>Controindicazioni</h3><ul>${li(T1.controindicazioni)}</ul></div>
+        <div class="card"><h3>Piano condiviso col medico</h3><ul>${li(T1.piano)}</ul></div>
+        <div class="card"><h3>La maschera</h3><ul>${li(T1.maschera)}</ul></div>
+      </div></div></div>`;
+  } else if (passo === 2) {
+    const gruppo = (nome, titolo, opz) => `<fieldset><legend>${titolo}</legend>${opz.map((o, i) => `<label class="opt"><input type="radio" name="${nome}" value="${o.v}" ${i === 0 ? "checked" : ""}>${esc(o.t)}</label>`).join("")}</fieldset>`;
+    body = `<div class="stage"><div class="text">${steps}<h2>Prepara e avvia</h2>
+      <form class="choice" id="f1">
+        ${gruppo("interfaccia", "Interfaccia", T1.scelte.interfaccia)}
+        ${gruppo("misura", "Misura della maschera", T1.scelte.misura)}
+        ${gruppo("circuito", "Ventilatore monotubo: maschera e circuito", T1.scelte.circuito)}
+        <button class="btn main" type="submit">Avvia la ventilazione</button>
+      </form>
+      <ul class="feed" id="feed"></ul></div>
+      ${monitor(T1.ingresso.fr, T1.ingresso.spo2, false, `<div class="alarm" id="al">In attesa dell'avvio</div><p class="note">Andamenti didattici, non fisiologicamente esatti.</p>`)}</div>`;
+  } else {
+    body = `<div class="stage solo"><div class="text">${steps}<p class="big">${esc(T1.messaggio)}</p>
+      <p class="note">Collegamenti: prima ora e fallimento (tappa successiva), lesioni da decubito.</p></div></div>`;
+  }
+  app.innerHTML = body + `<div class="pager"><button class="btn" type="button" id="prev">${passo ? "Indietro" : "Tappe"}</button><button class="btn main" type="button" id="next">${passo < 3 ? "Avanti" : "Torna alle tappe"}</button></div>`;
+  document.getElementById("prev").onclick = () => passo ? vai("t1", passo - 1) : vai("home");
+  document.getElementById("next").onclick = () => passo < 3 ? vai("t1", passo + 1) : vai("home");
+  if (passo === 2) document.getElementById("f1").onsubmit = ev => { ev.preventDefault(); simula(new FormData(ev.target)); };
+}
+
+function esito(f) {
+  const i = f.get("interfaccia"), m = f.get("misura"), c = f.get("circuito");
+  const out = {fr: 24, spo2: 90, perdite: 20, livello: "ok", allarme: "Ventilazione efficace: proseguire il monitoraggio ogni 15 minuti", note: []};
+  if (i === "oro") out.note.push(["ok", "Oronasale: prima scelta nel paziente acuto."]);
+  if (i === "total") out.note.push(["ok", "Total face: indicata se ci sono lesioni sul naso, perdite che non si correggono o intolleranza."]);
+  if (i === "nasale") { out.perdite += 30; out.fr += 4; out.spo2 -= 2; out.note.push(["warn", "Nasale: in acuto il paziente respira a bocca aperta e le perdite aumentano. È adatta al paziente cronico o collaborante."]); }
+  if (m === "occhio") { out.perdite += 45; out.fr += 4; out.spo2 -= 3; out.note.push(["warn", "Misura a occhio: perdite non intenzionali. La tentazione è stringere le cinghie, che porta alle lesioni da decubito."]); }
+  else out.note.push(["ok", "Misura scelta con la guida del produttore: tenuta migliore senza stringere le cinghie."]);
+  if (c === "chiusa") { out.fr = 36; out.spo2 = 89; out.livello = "bad"; out.allarme = "Rischio rebreathing di CO2: l'aria espirata non ha una via d'uscita"; out.note.push(["bad", "Maschera non ventilata senza porta espiratoria: la CO2 espirata viene respirata di nuovo e la PaCO2 sale. La SpO2 può sembrare accettabile: non basta guardare quella."]); }
+  else out.note.push(["ok", c === "ventilata" ? "Maschera ventilata su circuito monotubo: l'espirato esce dalla maschera." : "Maschera non ventilata con porta espiratoria sul circuito: combinazione corretta."]);
+  if (out.livello === "ok" && out.perdite > 40) { out.livello = "warn"; out.allarme = "Perdite elevate: rivedere interfaccia e misura"; }
+  if (out.livello === "ok") out.note.push(["ok", `FR in calo da ${T1.ingresso.fr} a ${out.fr} atti/min: segno di efficacia. Il range fisiologico è 14–18; nel paziente BPCO in NIV conta soprattutto la riduzione rispetto all'ingresso.`]);
+  out.perdite = Math.min(out.perdite, 100);
+  return out;
+}
+
+function simula(f) {
+  const r = esito(f);
+  const mon = document.getElementById("mon");
+  mon.querySelector(".monhead span:last-child").textContent = "NIV in corso";
+  mon.querySelectorAll(".trace").forEach(tr => { tr.classList.remove("run"); tr.querySelector("svg").outerHTML = onda(tr.dataset.t); void tr.offsetWidth; tr.classList.add("run"); });
+  const fr = document.getElementById("vFr"), sp = document.getElementById("vSp"), lk = document.getElementById("vLk"), bar = document.getElementById("lk"), al = document.getElementById("al");
+  al.className = "alarm"; al.textContent = "Valutazione in corso…";
+  document.getElementById("feed").innerHTML = "";
+  const a = {fr: T1.ingresso.fr, sp: T1.ingresso.spo2}, durata = ridotto ? 1 : 5000, t0 = performance.now();
+  const passo = now => {
+    const k = Math.min(1, (now - t0) / durata);
+    fr.textContent = Math.round(a.fr + (r.fr - a.fr) * k);
+    sp.textContent = Math.round(a.sp + (r.spo2 - a.sp) * k);
+    const p = Math.round(r.perdite * k);
+    lk.textContent = p > 60 ? "Elevate" : p > 35 ? "Moderate" : "Basse";
+    bar.style.width = p + "%"; bar.style.background = p > 60 ? "var(--bad)" : p > 35 ? "var(--warn)" : "var(--ok)";
+    if (k < 1) requestAnimationFrame(passo);
+    else {
+      al.className = "alarm" + (r.livello === "ok" ? "" : " " + r.livello); al.textContent = r.allarme;
+      document.getElementById("feed").innerHTML = r.note.map(([l, t]) => `<li class="${l}"><span class="ic">${l === "ok" ? "✓" : l === "warn" ? "!" : "✕"}</span><span>${esc(t)}</span></li>`).join("");
+    }
+  };
+  requestAnimationFrame(passo);
+}
+
+/* ---------- Tappa 2 ---------- */
+const PASSI2 = ["Situazione", "Spiega", "Simula", "Messaggio"];
+function pager(id, passo, n) {
+  app.insertAdjacentHTML("beforeend", `<div class="pager"><button class="btn" type="button" id="prev">${passo ? "Indietro" : "Tappe"}</button><button class="btn main" type="button" id="next">${passo < n - 1 ? "Avanti" : "Torna alle tappe"}</button></div>`);
+  document.getElementById("prev").onclick = () => passo ? vai(id, passo - 1) : vai("home");
+  document.getElementById("next").onclick = () => passo < n - 1 ? vai(id, passo + 1) : vai("home");
+}
+const oss = x => `<div class="ega" id="oss"><div><small>Tempo</small><b>${esc(x.t)}</b></div><div><small>Vte ml/kg PI</small><b>${esc(x.vte)}</b></div><div><small>Sincronia</small><b style="font-size:20px">${esc(x.sinc)}</b></div><div><small>Muscoli accessori</small><b style="font-size:20px">${esc(x.acc)}</b></div><div><small>GCS</small><b style="font-size:20px">${esc(x.gcs)}</b></div></div>`;
+function t2(passo) {
+  const steps = `<div class="steps">${PASSI2.map((p, i) => `<span class="${i === passo ? "now" : ""}">${i + 1}. ${p}</span>`).join("")}</div>`;
+  const x0 = T2.tempi[0];
+  if (passo === 0) {
+    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>La prima ora</h2><p class="lead">${esc(T2.situazione)}</p><p>Cosa controlli, e ogni quanto?</p></div>${monitor(x0.fr, x0.spo2, true, oss(x0))}</div>`;
+  } else if (passo === 1) {
+    app.innerHTML = `<div class="stage solo"><div class="text">${steps}<h2>Cosa guardare nella prima ora</h2><div class="cols">
+      <div class="card"><h3>Ogni 15 minuti</h3><ul>${li(T2.ogni15)}</ul></div>
+      <div class="card"><h3>Sul ventilatore</h3><ul>${li(T2.ventilatore)}</ul></div>
+      <div class="card"><h3>EGA e fallimento</h3><ul>${li(T2.ega)}</ul></div>
+      <div class="card"><h3>Pause e svezzamento</h3><ul>${li(T2.pause)}</ul></div></div></div></div>`;
+  } else if (passo === 2) {
+    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Un controllo ogni 15 minuti</h2>
+      <p>A ogni controllo decidi: prosegui o segnali al medico?</p>
+      <div class="nav" id="az"><button class="btn" type="button" id="pros">Prosegui</button><button class="btn" type="button" id="segn">Segnala al medico</button></div>
+      <div id="dec"></div><ul class="feed" id="feed"></ul></div>
+      ${monitor(x0.fr, x0.spo2, true, oss(x0) + `<div class="alarm" id="al">Controllo a 0 min</div><p class="note">Andamenti didattici, da approvare.</p>`)}</div>`;
+    let k = 0;
+    const feed = (l, t) => document.getElementById("feed").insertAdjacentHTML("afterbegin", `<li class="${l}"><span class="ic">${l === "ok" ? "✓" : l === "warn" ? "!" : "✕"}</span><span>${esc(t)}</span></li>`);
+    const mostra = () => {
+      const x = T2.tempi[k];
+      document.getElementById("vFr").textContent = x.fr;
+      document.getElementById("vSp").textContent = x.spo2;
+      document.getElementById("vLk").textContent = x.perdite > 35 ? "Moderate" : "Basse";
+      const b = document.getElementById("lk"); b.style.width = x.perdite + "%"; b.style.background = x.perdite > 35 ? "var(--warn)" : "var(--ok)";
+      document.getElementById("oss").outerHTML = oss(x);
+      const al = document.getElementById("al"); al.className = "alarm" + (k >= 3 ? " warn" : ""); al.textContent = `Controllo a ${x.t}` + (k >= 3 ? ": SpO2 in target, ma guarda il resto" : "");
+    };
+    const avanti = segnala => {
+      const x = T2.tempi[k];
+      if (segnala) feed(k >= 2 ? "ok" : "warn", k >= 2 ? `${x.t}: segnalazione corretta. FR in aumento, asincronia e Vte che scende sono segnali da comunicare, anche con la SpO2 in target.` : `${x.t}: parametri stabili, nessun criterio di allarme. Si prosegue con il controllo ogni 15 minuti.`);
+      else if (k >= 3) feed("warn", `${x.t}: attenzione, FR ${x.fr}, ${x.sinc.toLowerCase()}, Vte ${x.vte} ml/kg. Andava segnalato anche con la SpO2 in target.`);
+      k++;
+      if (k < T2.tempi.length) { mostra(); return; }
+      const e = T2.ega2h;
+      document.getElementById("az").remove();
+      document.getElementById("oss").outerHTML = `<div class="ega" id="oss"><div><small>Tempo</small><b>2 ore</b></div><div><small>pH (ingresso ${e.phIngresso})</small><b style="color:var(--bad)">${e.ph}</b></div><div><small>GCS</small><b style="color:var(--bad)">${e.gcs}</b></div><div><small>SpO2</small><b>${e.spo2}%</b></div></div>`;
+      const al = document.getElementById("al"); al.className = "alarm bad"; al.textContent = "EGA a 2 ore: pH peggiorato, coscienza in calo";
+      document.getElementById("dec").innerHTML = `<div class="choice"><fieldset><legend>EGA a 2 ore: cosa fai?</legend>${T2.decisione.map(d => `<button class="btn opt" type="button" data-v="${d.v}" style="text-align:left;width:100%">${esc(d.t)}</button>`).join("")}</fieldset></div>`;
+      document.querySelectorAll("#dec [data-v]").forEach(btn => btn.onclick = () => {
+        const d = T2.decisione.find(z => z.v === btn.dataset.v);
+        feed(d.l, d.f);
+        if (d.l === "ok") { document.getElementById("dec").innerHTML = `<p class="lead">${esc(T2.seguito)}</p>`; }
+      });
+    };
+    mostra();
+    document.getElementById("pros").onclick = () => avanti(false);
+    document.getElementById("segn").onclick = () => avanti(true);
+  } else {
+    app.innerHTML = `<div class="stage solo"><div class="text">${steps}<p class="big">${esc(T2.messaggio)}</p><p class="note">Collegamento: rientro con tracheostomia (tappa successiva).</p></div></div>`;
+  }
+  pager("t2", passo, 4);
+}
+
+/* ---------- Tappa 3 ---------- */
+const postazione = st => `<div class="mon" id="post">
+  <div class="monhead"><span>Postazione · letto 4</span><span>Tracheostomia + ventilatore</span></div>
+  <div style="display:flex;justify-content:space-between;align-items:end;gap:12px"><div><small class="note">Sicurezza della postazione</small><div class="score" id="sc">${st.filter(s => s === "ok").length}/${T3.voci.length}</div></div><small class="note">al primo tentativo: <b id="primo">${st.primo || 0}</b></small></div>
+  <ul class="post">${T3.voci.map((v, i) => `<li class="${st[i] || ""}"><span class="led"></span><span>${esc(v)}</span><span class="s">${st[i] === "ok" ? "Sicuro" : st[i] === "bad" ? "Da correggere" : "Da verificare"}</span></li>`).join("")}</ul>
+</div>`;
+function t3(passo) {
+  const steps = `<div class="steps">${PASSI2.map((p, i) => `<span class="${i === passo ? "now" : ""}">${i + 1}. ${p}</span>`).join("")}</div>`;
+  if (passo === 0) {
+    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Il rientro con la tracheostomia</h2><p class="lead">${esc(T3.situazione)}</p><p>La postazione è sicura? Sei punti da verificare.</p></div>${postazione([])}</div>`;
+  } else if (passo === 1) {
+    app.innerHTML = `<div class="stage solo"><div class="text">${steps}<h2>Tra la cannula e il ventilatore</h2><div class="cols">${T3.spiega.map(c => `<div class="card"><h3>${esc(c.h)}</h3><ul>${li(c.l)}</ul></div>`).join("")}</div>
+      ${gal([["dispositivi", "Dispositivi respiratori e contaminazione · slide 6"], ["umidif", "Filtro HME e umidificatore riscaldato · slide 10"]])}
+      <p class="note">Ossigenoterapia, alti flussi, filtri sulla NIV e nebulizzatori: slide 7, 8 e 11.</p></div></div>`;
+  } else if (passo === 2) {
+    const st = []; st.primo = 0;
+    let k = 0, tent = 0;
+    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Rendi sicura la postazione</h2><div id="qq"></div><ul class="feed" id="feed"></ul></div>${postazione(st)}</div>`;
+    const feed = (l, t) => document.getElementById("feed").insertAdjacentHTML("afterbegin", `<li class="${l}"><span class="ic">${l === "ok" ? "✓" : "✕"}</span><span>${esc(t)}</span></li>`);
+    const aggiorna = () => document.getElementById("post").outerHTML = postazione(st);
+    const domanda = () => {
+      const q = T3.prove[k]; tent = 0;
+      const qq = document.getElementById("qq");
+      qq.innerHTML = `<div class="q"><p class="lead" style="color:var(--ink)"><b>${k + 1}/${T3.prove.length}</b> · ${esc(q.d)}</p>${q.o.map((o, i) => q.multi
+        ? `<label class="opt"><input type="checkbox" value="${i}">${esc(o.t)}</label>`
+        : `<button class="btn opt" type="button" data-i="${i}">${esc(o.t)}</button>`).join("")}${q.multi ? `<button class="btn main" type="button" id="verifica">Verifica</button>` : ""}</div>`;
+      const fatto = ok => {
+        tent++;
+        if (ok) { st[k] = "ok"; if (tent === 1) st.primo++; aggiorna(); k++;
+          if (k < T3.prove.length) setTimeout(domanda, 900);
+          else qq.innerHTML = `<p class="lead" style="color:var(--ok)">Postazione sicura. ${st.primo}/${T3.prove.length} corrette al primo tentativo.</p>`;
+        } else { st[k] = "bad"; aggiorna(); }
+      };
+      if (q.multi) document.getElementById("verifica").onclick = () => {
+        const sel = [...qq.querySelectorAll("input:checked")].map(x => +x.value);
+        const giusto = q.o.every((o, i) => o.ok === sel.includes(i));
+        feed(giusto ? "ok" : "bad", (giusto ? "Corretto. " : "Non ancora. ") + q.f);
+        fatto(giusto);
+      };
+      else qq.querySelectorAll("[data-i]").forEach(b => b.onclick = () => {
+        const o = q.o[+b.dataset.i];
+        b.classList.add(o.ok ? "ok" : "bad"); b.disabled = !o.ok ? true : b.disabled;
+        feed(o.ok ? "ok" : "bad", o.f);
+        if (o.ok) qq.querySelectorAll("[data-i]").forEach(x => x.disabled = true);
+        fatto(o.ok);
+      });
+    };
+    domanda();
+  } else {
+    app.innerHTML = `<div class="stage solo"><div class="text">${steps}<p class="big">${esc(T3.messaggio)}</p><p class="note">Collegamento: caso A di Dario, dalla NIV non tollerata alla tracheostomia e al domicilio.</p></div></div>`;
+  }
+  pager("t3", passo, 4);
+}
+
+/* ---------- Tappa 6 ---------- */
+const PUNTI = {circ:[96,128], mon:[338,78], pan:[338,124], can:[402,121], a4:[150,190], a5:[400,190]};
+const reparto = () => `<div class="mon"><div class="monhead"><span>UTIR · turno di notte</span><span id="cap6">Letto 4 · Letto 5</span></div>
+<svg viewBox="0 0 560 230" style="width:100%;display:block" role="img" aria-label="Due letti affiancati in orizzontale, distanziati, con monitor e ventilatore alla testa">
+  <line x1="280" y1="40" x2="280" y2="200" stroke="#24343b" stroke-dasharray="6 6"/>
+  ${[0, 300].map((o, i) => `
+    <text x="${o + 74}" y="52" style="font:600 16px Barlow,system-ui,sans-serif;fill:var(--soft)">Letto ${i + 4}</text>
+    <rect x="${o + 12}" y="60" width="52" height="36" rx="5" fill="#050a0c" stroke="#33464e"/>
+    <path d="M${o + 16} 80 h8 l4 -9 l5 16 l4 -7 h15" stroke="var(--ok)" stroke-width="2" fill="none"/>
+    <rect x="${o + 12}" y="104" width="52" height="72" rx="6" fill="#1d2b31" stroke="#33464e"/>
+    <rect x="${o + 18}" y="112" width="40" height="24" rx="3" fill="#0b1418" stroke="#4a6068"/>
+    <rect x="${o + 74}" y="70" width="176" height="104" rx="10" fill="#1d2b31" stroke="#33464e"/>
+    <rect x="${o + 82}" y="82" width="38" height="80" rx="8" fill="#2a3b42"/>
+    <rect x="${o + 128}" y="78" width="114" height="88" rx="8" fill="#24343b"/>
+    <circle cx="${o + 102}" cy="122" r="16" fill="#c9a98a"/>
+    <path d="M${o + 64} 150 C${o + 80} 156 ${o + 92} 146 ${o + 96} 134" stroke="#6f8d96" stroke-width="5" fill="none" stroke-linecap="round"/>
+  `).join("")}
+  <path d="M396 118 q6 8 14 6" stroke="var(--spo2)" stroke-width="3" fill="none"/>
+  <g id="segni"></g>
+  <g id="mano" style="transform:translate(280px,215px);transition:transform .9s ease"><circle r="11" fill="var(--fr)" stroke="#050a0c" stroke-width="3"/><text y="5" text-anchor="middle" style="font:700 13px Barlow,system-ui,sans-serif;fill:#050a0c">M</text></g>
+</svg>
+<p class="note">M = le mani dell'infermiere: giallo mani nude, rosso contaminate, verde pulite, blu con guanti.</p></div>`;
+function t6(passo) {
+  const steps = `<div class="steps">${PASSI2.map((p, i) => `<span class="${i === passo ? "now" : ""}">${i + 1}. ${p}</span>`).join("")}</div>`;
+  if (passo === 0) {
+    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Un gesto apparentemente innocuo</h2><p class="lead">${esc(T6.apertura)}</p><p>${esc(T6.situazione)}</p></div>${reparto()}</div>`;
+  } else if (passo === 1) {
+    app.innerHTML = `<div class="stage solo"><div class="text">${steps}<h2>Il rischio infettivo in UTIR</h2><div class="cols">${T6.spiega.map(c => `<div class="card"><h3>${esc(c.h)}</h3><ul>${li(c.l)}</ul></div>`).join("")}</div><p class="lead" style="color:var(--ink)">${esc(T6.coltura)}</p>${gal([["catena", "La catena della trasmissione · slide 4"]])}</div></div>`;
+  } else if (passo === 2) {
+    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Dove si è interrotta la catena?</h2>
+      <ol class="seq" id="sc6"></ol>
+      <div class="nav"><button class="btn main" type="button" id="via">Avvia la scena</button></div>
+      <div id="gap"></div><ul class="feed" id="feed"></ul><div id="giusta"></div></div>${reparto()}</div>`;
+    const feed = (l, t) => document.getElementById("feed").insertAdjacentHTML("beforeend", `<li class="${l}"><span class="ic">${l === "ok" ? "✓" : l === "warn" ? "!" : "✕"}</span><span>${esc(t)}</span></li>`);
+    const segni = document.getElementById("segni"), mano = document.getElementById("mano"), cap = document.getElementById("cap6");
+    const colore = c => mano.querySelector("circle").setAttribute("fill", c);
+    const anello = ([x, y], c, testo) => segni.insertAdjacentHTML("beforeend", `<circle cx="${x}" cy="${y}" r="20" fill="color-mix(in srgb,${c} 30%,transparent)" stroke="${c}" stroke-width="2"/>${testo ? `<text x="${x + 24}" y="${y - 12}" style="font:700 18px Barlow,system-ui,sans-serif;fill:var(--ink);paint-order:stroke;stroke:#050a0c;stroke-width:4px">${testo}</text>` : ""}`);
+    const linea = (a, b, c, tratt) => segni.insertAdjacentHTML("beforeend", `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${c}" stroke-width="3" ${tratt ? 'stroke-dasharray="6 5"' : ""}/>`);
+    const T = ms => ridotto ? 0 : ms;
+    document.getElementById("via").onclick = ev => {
+      ev.target.remove(); segni.innerHTML = ""; let i = 0, prima = null;
+      const vai1 = () => {
+        const s = T6.scena[i], pt = PUNTI[s.x];
+        mano.style.transform = `translate(${pt[0]}px,${pt[1]}px)`;
+        setTimeout(() => {
+          if (prima) linea(prima, pt, "var(--bad)", true);
+          anello(pt, "var(--bad)", i + 1);
+          if (i === 0) colore("var(--bad)");
+          document.getElementById("sc6").insertAdjacentHTML("beforeend", `<li style="border-left-color:var(--bad)"><span>${esc(s.t)}</span></li>`);
+          cap.textContent = `Passo ${i + 1} di ${T6.scena.length}`;
+          prima = pt; i++;
+          if (i < T6.scena.length) setTimeout(vai1, T(700)); else chiedi();
+        }, T(950));
+      };
+      vai1();
+    };
+    const chiedi = () => {
+      const g = document.getElementById("gap");
+      g.innerHTML = `<div class="q"><p class="lead" style="color:var(--ink)">In quali passaggi serviva l'igiene delle mani? Selezionali e verifica.</p>
+        ${T6.varchi.map((v, i) => `<label class="opt"><input type="checkbox" value="${i}">Tra ${i + 1} e ${i + 2}</label>`).join("")}
+        <button class="btn main" type="button" id="verifica">Verifica</button></div>`;
+      document.getElementById("verifica").onclick = () => {
+        const sel = [...g.querySelectorAll("input:checked")].map(x => +x.value);
+        document.getElementById("feed").innerHTML = "";
+        T6.varchi.forEach((v, i) => feed(v.ok === sel.includes(i) ? "ok" : (v.ok ? "bad" : "warn"), v.f));
+        if (!document.getElementById("pool6")) ordina();
+      };
+    };
+    const ordina = () => {
+      const box = document.getElementById("giusta");
+      box.innerHTML = `<h3 style="margin-top:8px">Ora rifacciamola nel modo giusto</h3><p>Tocca i gesti nell'ordine corretto.</p>
+        <ol class="seq" id="ok6"></ol><div class="pool" id="pool6">${T6.mescolaC.map(i => `<button class="btn opt" type="button" data-i="${i}">${esc(T6.corretta[i])}</button>`).join("")}</div>`;
+      let k = 0;
+      box.querySelectorAll("#pool6 [data-i]").forEach(b => b.onclick = () => {
+        if (T6.corretta[+b.dataset.i] !== T6.corretta[k]) { b.classList.remove("no"); void b.offsetWidth; b.classList.add("no"); return; }
+        document.getElementById("ok6").insertAdjacentHTML("beforeend", `<li><span>${esc(T6.corretta[k])}</span></li>`);
+        b.remove(); k++;
+        if (k === T6.corretta.length) { document.getElementById("pool6").remove(); scenaGiusta(); }
+      });
+    };
+    const scenaGiusta = () => {
+      segni.innerHTML = ""; cap.textContent = "Sequenza corretta";
+      const A = PUNTI.circ, P = [A[0] + 36, A[1] + 62], B = PUNTI.a5;
+      const passi = [
+        [P, "var(--ok)", () => { colore("var(--ok)"); anello(P, "var(--ok)", ""); }],
+        [P, "var(--spo2)", () => { colore("var(--spo2)"); }],
+        [A, "var(--spo2)", () => { anello(A, "var(--spo2)", ""); }],
+        [P, "var(--fr)", () => { colore("var(--fr)"); }],
+        [P, "var(--ok)", () => { colore("var(--ok)"); anello(P, "var(--ok)", ""); }],
+        [P, "var(--spo2)", () => { colore("var(--spo2)"); }],
+        [B, "var(--spo2)", () => { linea(P, B, "var(--ok)", false); anello(B, "var(--ok)", ""); }]
+      ];
+      mano.style.transform = `translate(${P[0]}px,${P[1]}px)`;
+      let i = 0;
+      const un = () => {
+        const [pt, , fx] = passi[i];
+        mano.style.transform = `translate(${pt[0]}px,${pt[1]}px)`;
+        setTimeout(() => {
+          fx(); cap.textContent = T6.corretta[i];
+          document.querySelectorAll("#ok6 li")[i].style.borderLeftColor = "var(--spo2)";
+          i++; if (i < passi.length) setTimeout(un, T(500)); else cap.textContent = "Catena interrotta: nessuna contaminazione al letto 5";
+        }, T(800));
+      };
+      setTimeout(un, T(400));
+    };
+  } else {
+    app.innerHTML = `<div class="stage solo"><div class="text">${steps}<p class="big">${esc(T6.messaggio)}</p><p class="note">Collegamento: si torna al paziente, avvio della NIV.</p></div></div>`;
+  }
+  pager("t6", passo, 4);
+}
+
+/* ---------- Tappa 8 ---------- */
+const pannello8 = (sel, punti, n) => `<div class="mon" id="p8"><div class="monhead"><span>I 5 momenti dell'igiene delle mani</span><span>${punti}/${n} al primo tentativo</span></div>
+  <ul class="post">${T8.momenti.map((m, i) => `<li class="${sel === i ? "ok" : ""}"><span class="led"></span><span><b class="num" style="font-size:22px;margin-right:6px">${i + 1}</b>${esc(m)}</span><span class="s"></span></li>`).join("")}</ul></div>`;
+function t8(passo) {
+  const steps = `<div class="steps">${PASSI2.map((p, i) => `<span class="${i === passo ? "now" : ""}">${i + 1}. ${p}</span>`).join("")}</div>`;
+  if (passo === 0) {
+    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Infezioni correlate all'assistenza</h2><p class="lead">${esc(T8.situazione)}</p><p class="note">${esc(T8.dario)}</p></div>${pannello8(-1, 0, T8.prove.length)}</div>`;
+  } else if (passo === 1) {
+    app.innerHTML = `<div class="stage solo"><div class="text">${steps}<h2>Prevenire è una strategia di squadra</h2><div class="cols">${T8.spiega.map(c => `<div class="card"><h3>${esc(c.h)}</h3><ul>${li(c.l)}</ul></div>`).join("")}</div>${gal([["momenti", "I 5 momenti dell'igiene delle mani · slide 16"], ["dpi", "DPI e livelli di precauzione · slide 17"], ["accessi", "Accessi vascolari e altri dispositivi · slide 18"]])}<p class="note">${esc(T8.dario)}</p></div></div>`;
+  } else if (passo === 2) {
+    let k = 0, punti = 0, tent = 0;
+    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Al letto del paziente</h2><div id="qq"></div><ul class="feed" id="feed"></ul></div>${pannello8(-1, 0, T8.prove.length)}</div>`;
+    const feed = (l, t) => document.getElementById("feed").insertAdjacentHTML("afterbegin", `<li class="${l}"><span class="ic">${l === "ok" ? "✓" : "✕"}</span><span>${esc(t)}</span></li>`);
+    const domanda = () => {
+      const q = T8.prove[k], qq = document.getElementById("qq"); tent = 0;
+      const opz = q.o;
+      qq.innerHTML = `<div class="q"><p class="lead" style="color:var(--ink)"><b>${k + 1}/${T8.prove.length}</b> · ${esc(q.d)}</p>${opz.map((o, i) => `<button class="btn opt" type="button" data-i="${i}">${"abc"[i]}. ${esc(o.t)}</button>`).join("")}</div>`;
+      qq.querySelectorAll("[data-i]").forEach(b => b.onclick = () => {
+        const i = +b.dataset.i, o = opz[i]; tent++;
+        b.classList.add(o.ok ? "ok" : "bad");
+        if (!o.ok) { b.disabled = true; feed("bad", o.f); return; }
+        if (tent === 1) punti++;
+        feed("ok", o.f);
+        qq.querySelectorAll("[data-i]").forEach(x => x.disabled = true);
+        document.getElementById("p8").outerHTML = pannello8(q.mom, punti, T8.prove.length);
+        k++;
+        if (k < T8.prove.length) setTimeout(domanda, 1100);
+        else setTimeout(() => qq.innerHTML = `<p class="lead" style="color:var(--ok)">Fatto: ${punti}/${T8.prove.length} al primo tentativo.</p>`, 1100);
+      });
+    };
+    domanda();
+  } else {
+    app.innerHTML = `<div class="stage solo"><div class="text">${steps}<p class="big">${esc(T8.messaggio)}</p><p class="note">Collegamento: trova l'errore, le 12 regole d'oro.</p></div></div>`;
+  }
+  pager("t8", passo, 4);
+}
+
+/* ---------- Tappa 9 ---------- */
+const CIRC_FINE = "M175 292 C205 294 200 252 206 244";
+const scena9 = () => `<svg class="scena" viewBox="20 64 556 286" style="width:100%;display:block" role="img" aria-label="Postazione di un paziente tracheostomizzato ventilato, con criticità nascoste">
+  <rect x="410" y="78" width="96" height="56" rx="6" fill="#050a0c" stroke="#33464e"/>
+  <path d="M416 108 h8 l4 -12 l5 22 l4 -10 h12" stroke="var(--ok)" stroke-width="2" fill="none"/>
+  <text x="500" y="94" text-anchor="end" style="font:600 10px Barlow,system-ui,sans-serif;fill:var(--soft)">SpO2 %</text>
+  <text id="sp9" x="500" y="124" text-anchor="end" style="font:700 28px 'Barlow Condensed','Arial Narrow',system-ui,sans-serif;fill:var(--spo2)">94</text>
+  <rect x="40" y="70" width="82" height="112" rx="8" fill="#1d2b31" stroke="#33464e"/>
+  <rect x="50" y="82" width="62" height="40" rx="4" fill="#0b1418" stroke="#4a6068"/>
+  <text x="56" y="96" style="font:600 10px Barlow,system-ui,sans-serif;fill:var(--soft)">INSP</text>
+  <rect x="56" y="104" width="0" height="10" rx="2" fill="var(--fr)">${ridotto ? "" : `<animate attributeName="width" values="0;48;48;0;0" keyTimes="0;0.3;0.36;0.45;1" dur="3s" repeatCount="indefinite"/>`}</rect>
+  <rect x="76" y="182" width="10" height="120" fill="#33464e"/><rect x="50" y="300" width="60" height="8" rx="4" fill="#33464e"/>
+  <rect x="200" y="150" width="300" height="130" rx="12" fill="#1d2b31" stroke="#33464e"/>
+  <rect x="210" y="165" width="52" height="100" rx="10" fill="#2a3b42"/>
+  <rect x="280" y="160" width="210" height="110" rx="10" fill="#24343b"/>
+  <circle cx="236" cy="206" r="18" fill="#c9a98a"/>
+  <rect x="252" y="200" width="16" height="22" rx="5" fill="#c9a98a"/>
+  <rect x="264" y="206" width="8" height="18" rx="2" fill="#e9eef0" stroke="#8fa9b1"/>
+  <path d="M122 140 C150 150 140 290 175 292 C205 294 200 252 206 244" stroke="#6f8d96" stroke-width="7" fill="none" stroke-linecap="round"/>
+  <rect x="131" y="138" width="16" height="24" rx="4" fill="#5c7781" stroke="#8fa9b1"/>
+  <g>${[[170, 291], [177, 293], [184, 292]].map(([x, y], i) => `<circle r="3.4" fill="var(--spo2)" cx="${ridotto ? x : 0}" cy="${ridotto ? y : 0}">${ridotto ? "" : `<animateMotion dur="3s" repeatCount="indefinite" path="${CIRC_FINE}" keyPoints="${[0, 0.06, 0.12][i]};${[0.55, 0.62, 0.7][i]};${[0.55, 0.62, 0.7][i]};${[0, 0.06, 0.12][i]};${[0, 0.06, 0.12][i]}" keyTimes="0;0.3;0.4;0.75;1" calcMode="linear"/>`}</circle>`).join("")}</g>
+  <rect x="198" y="236" width="16" height="14" rx="3" fill="#8fa9b1"/>
+  <path d="M214 242 C226 237 236 232 247 226" stroke="#9fb3b9" stroke-width="8" fill="none" stroke-linecap="round" stroke-dasharray="3 2"/>
+  <g transform="translate(206 238)"><g>${ridotto ? "" : `<animateTransform attributeName="transform" type="translate" values="0 0;1.6 -1.2;-1.6 1.2;1.6 -1.2;-1.6 1.2;0 0;0 0" keyTimes="0;0.06;0.12;0.18;0.24;0.3;1" dur="3s" repeatCount="indefinite"/>`}<path d="M-6 -2 q4 -8 8 -2 q4 7 8 -1 q2 6 -4 10 q-8 3 -12 -7Z" fill="#c8a13a">${ridotto ? "" : `<animateTransform attributeName="transform" type="scale" from="0.5" to="1.6" dur="12s" fill="freeze"/>`}</path></g></g>
+  <text x="216" y="262" style="font:600 10px Barlow,system-ui,sans-serif;fill:#e0c060">Secrezioni di muco</text>
+  <g>${ridotto ? "" : `<animateTransform attributeName="transform" type="translate" values="-22 14;0 0;0 0;-22 14" keyTimes="0;0.35;0.65;1" dur="2.6s" repeatCount="indefinite"/>`}
+    <path d="M140 200 c-6 -10 2 -16 8 -12 l4 -10 c2 -4 7 -2 6 2 l-2 9 l6 -8 c2 -3 7 -1 5 3 l-6 10 c6 -4 10 0 6 4 l-12 12 c-6 4 -14 0 -15 -10Z" fill="#d9b394" stroke="#050a0c" stroke-width="1"/></g>
+  <rect x="510" y="232" width="40" height="48" rx="4" fill="#3a4f57" stroke="#6f8d96"/>
+  <path d="M506 234 h48 l-6 -12 h-36Z" fill="#ffd23f"/>
+  <text x="530" y="294" text-anchor="middle" style="font:600 10px Barlow,system-ui,sans-serif;fill:var(--soft)">Rifiuti a</text>
+  <text x="530" y="306" text-anchor="middle" style="font:600 10px Barlow,system-ui,sans-serif;fill:var(--soft)">rischio infettivo</text>
+  <rect x="300" y="300" width="180" height="12" rx="4" fill="#33464e"/><rect x="310" y="312" width="8" height="30" fill="#33464e"/><rect x="400" y="312" width="8" height="30" fill="#33464e"/>
+  <rect x="326" y="276" width="44" height="24" rx="3" fill="#1e5a45" stroke="var(--ok)"/><path d="M348 282 v12 M342 288 h12" stroke="var(--ok)" stroke-width="2"/>
+  <rect x="380" y="276" width="44" height="24" rx="3" fill="#1e5a45" stroke="var(--ok)"/><path d="M402 282 v12 M396 288 h12" stroke="var(--ok)" stroke-width="2"/>
+  <text x="372" y="330" text-anchor="middle" style="font:600 11px Barlow,system-ui,sans-serif;fill:var(--soft)">Materiale sterile</text>
+  <path d="M430 296 c8 -14 30 -14 32 -2 c2 10 -16 12 -22 4 c-4 -6 6 -10 12 -6" stroke="#b5533c" stroke-width="4" fill="none" stroke-linecap="round"/>
+  <path d="M440 298 q8 -6 18 -2" stroke="#c8a13a" stroke-width="5" fill="none" stroke-linecap="round"/>
+  <text x="472" y="326" text-anchor="middle" style="font:600 10px Barlow,system-ui,sans-serif;fill:var(--soft)">Sondino di aspirazione</text>
+  <text x="472" y="338" text-anchor="middle" style="font:600 10px Barlow,system-ui,sans-serif;fill:var(--soft)">sporco</text>
+  <g id="hs9">${T9.errori.map((e, i) => `<circle class="hs" data-e="${i}" cx="${e.x}" cy="${e.y}" r="${e.r + 6}"/>`).join("")}</g>
+  <g id="num9"></g>
+</svg>`;
+let sat9 = null;
+const scendeSat = () => {
+  clearInterval(sat9); let v = 94;
+  const el0 = document.getElementById("sp9"); if (el0) { el0.textContent = v; el0.style.fill = "var(--spo2)"; }
+  sat9 = setInterval(() => {
+    const el = document.getElementById("sp9"); if (!el) { clearInterval(sat9); return; }
+    if (v > 80) v--; el.textContent = v; el.style.fill = v < 88 ? "var(--bad)" : "var(--spo2)";
+  }, 1200);
+};
+const aggiorna9 = stato => {
+  document.querySelectorAll("#hs9 .hs").forEach((c, i) => c.setAttribute("class", "hs" + (stato[i] === "on" ? " on" : stato[i] === "miss" ? " miss" : "")));
+  document.getElementById("num9").innerHTML = T9.errori.map((e, i) => stato[i] ? `<text class="n" x="${e.lx}" y="${e.ly}">${i + 1}</text>` : "").join("");
+};
+function t9(passo) {
+  const steps = `<div class="steps">${PASSI2.map((p, i) => `<span class="${i === passo ? "now" : ""}">${i + 1}. ${p}</span>`).join("")}</div>`;
+  if (passo === 0) {
+    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Dieci secondi per trovare l'errore</h2><p class="lead">${esc(T9.situazione)}</p><p>Prima, le regole.</p></div><div class="mon"><div class="monhead"><span>Postazione · letto 5</span><span>${T9.errori.length} criticità nascoste</span></div>${scena9()}</div></div>`;
+    scendeSat();
+  } else if (passo === 1) {
+    app.innerHTML = `<div class="stage solo"><div class="text">${steps}<h2>Le 12 regole d'oro dell'infermiere in UTIR</h2><ol class="regole">${T9.regole.map(r => `<li><span>${esc(r)}</span></li>`).join("")}</ol></div></div>`;
+  } else if (passo === 2) {
+    const stato = [];
+    app.innerHTML = `<div class="stage solo"><div class="text">${steps}
+      <div style="display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap"><h2>Trova le ${T9.errori.length} criticità</h2>
+      <div class="nav"><button class="btn main" type="button" id="go">Avvia 10 secondi</button><button class="btn" type="button" id="sol">Mostra le soluzioni</button></div></div>
+      <div class="mon"><div class="monhead"><span>Postazione · letto 5</span><span class="timer" id="tm">${T9.secondi}</span></div><div id="sc9" style="max-width:820px;margin:0 auto;width:100%">${scena9()}</div><div class="alarm" id="al">Pronti?</div></div>
+      <ol class="seq" id="trovati"></ol></div></div>`;
+    let tempo = null, rest = T9.secondi;
+    const disegna = () => aggiorna9(stato);
+    const lista = () => document.getElementById("trovati").innerHTML = T9.errori.map((e, i) => stato[i] ? `<li style="border-left-color:${stato[i] === "on" ? "var(--ok)" : "var(--warn)"}"><span>${esc(e.t)}</span></li>` : "").join("");
+    const fine = (msg) => {
+      clearInterval(tempo); tempo = null;
+      const go = document.getElementById("go"); if (go) { go.textContent = "Tempo scaduto"; go.disabled = true; }
+      T9.errori.forEach((e, i) => { if (!stato[i]) stato[i] = "miss"; });
+      disegna(); lista();
+      const n = stato.filter(s => s === "on").length;
+      const al = document.getElementById("al"); al.className = "alarm" + (n === T9.errori.length ? "" : " warn"); al.textContent = msg || `Trovate ${n} su ${T9.errori.length}. In giallo quelle sfuggite.`;
+    };
+    const lega = () => document.querySelectorAll("#sc9 .hs").forEach(c => c.onclick = () => {
+      const i = +c.dataset.e; if (stato[i]) return;
+      stato[i] = "on"; disegna(); lista();
+      const n = stato.filter(s => s === "on").length;
+      document.getElementById("al").textContent = `Trovate ${n} su ${T9.errori.length}`;
+      if (n === T9.errori.length) fine(`Tutte e ${n} trovate${rest > 0 ? ` con ${rest} secondi di anticipo` : ""}!`);
+    });
+    lega();
+    document.getElementById("go").onclick = ev => {
+      if (tempo) return;
+      ev.target.textContent = "In corso…";
+      scendeSat();
+      const tm = document.getElementById("tm"); rest = T9.secondi; tm.textContent = rest; tm.classList.remove("fine");
+      tempo = setInterval(() => { rest--; tm.textContent = rest; if (rest <= 0) { tm.classList.add("fine"); fine(); } }, 1000);
+    };
+    document.getElementById("sol").onclick = () => fine();
+  } else {
+    app.innerHTML = `<div class="stage solo"><div class="text">${steps}<p class="big">${esc(T9.messaggio)}</p><p class="note">Collegamento: casi clinici.</p></div></div>`;
+  }
+  pager("t9", passo, 4);
+}
+
+/* ---------- Casi clinici di Dario ---------- */
+const PASSIC = ["Il paziente", "I punti chiave", "Le curve", "Decidi", "Messaggio"];
+const schedaC = (C, sp) => `<div class="mon" id="pc"><div class="monhead"><span>${esc(C.titolo)}</span><span>Relatore: Dario</span></div>
+  ${curve(true)}
+  ${sp != null ? `<div class="nums" style="grid-template-columns:repeat(2,minmax(0,1fr))"><div class="n spo2"><small>SpO2 %</small><span class="num" id="spC">${sp}</span></div><div class="n"><small>Stato</small><span id="stC" style="font-size:20px;font-weight:600">${sp < 88 ? "Desaturazione" : "Stabile"}</span></div></div>` : ""}
+  <ul class="post">${C.scheda.map(([k, v]) => `<li><span class="led" style="background:var(--dario)"></span><span><b>${esc(k)}</b> · ${esc(v)}</span><span class="s"></span></li>`).join("")}</ul>
+  <div class="ega">${C.ega.map(([k, v]) => `<div><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join("")}</div><p class="note">${esc(C.egaNota)}</p>
+  ${C.rotazione ? `<div class="rot"><small class="note">Protocollo di rotazione delle interfacce</small><div class="rotrow">${C.rotazione.map((r, i) => `<span style="animation-delay:${i * 2}s">${esc(r)}</span>`).join("")}</div></div>` : ""}
+</div>`;
+function caso(id, passo) {
+  const C = CASI[id];
+  const steps = `<div class="steps">${PASSIC.map((p, i) => `<span class="${i === passo ? "now" : ""}">${i + 1}. ${p}</span>`).join("")}</div>`;
+  if (passo === 0) {
+    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>${esc(C.titolo)}</h2><p class="lead">${esc(C.sotto)}</p><ul>${li(C.storia)}</ul><p class="note">Caso costruito a scopo didattico.</p></div>${schedaC(C)}</div>`;
+  } else if (passo === 1) {
+    app.innerHTML = `<div class="stage solo"><div class="text">${steps}<h2>${esc(C.sotto)}</h2><div class="cols">${C.punti.map(c => `<div class="card"><h3 style="color:var(--dario)">${esc(c.h)}</h3><ul>${li(c.l)}</ul></div>`).join("")}</div></div></div>`;
+  } else if (passo === 2) {
+    const ordine = ["normale", ...C.curve, ...Object.keys(CURVE).filter(c => c !== "normale" && !C.curve.includes(c))];
+    app.innerHTML = `<div class="stage solo"><div class="text">${steps}
+      <div style="display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap"><h2>Le curve del ventilatore</h2><p class="note">Bordo viola = anomalie legate a questo caso</p></div>
+      <div class="chips" id="chips">${ordine.map(c => `<button class="btn${c === "normale" ? " on" : ""}${C.curve.includes(c) ? " sug" : ""}" type="button" data-c="${c}">${esc(CURVE[c].n)}</button>`).join("")}</div>
+      <div class="mon" id="monC"><div class="monhead"><span>${esc(C.titolo)}</span><span id="nomeC">Normale</span></div>${curve(true, "normale", true)}</div>
+      <div class="cols"><div class="card"><h3 style="color:var(--dario)">Cosa si vede</h3><p id="vedeC">${esc(CURVE.normale.vede)}</p></div><div class="card"><h3 style="color:var(--dario)">Cosa fa l'infermiere</h3><p id="faC">${esc(CURVE.normale.fa)}</p></div></div>
+      <p class="note">Curve schematiche a scopo didattico.</p></div></div>`;
+    document.querySelectorAll("#chips [data-c]").forEach(b => b.onclick = () => {
+      const c = b.dataset.c;
+      document.querySelectorAll("#chips .btn").forEach(x => x.classList.toggle("on", x === b));
+      cambiaCurva(document.getElementById("monC"), c);
+      document.getElementById("nomeC").textContent = CURVE[c].n;
+      document.getElementById("vedeC").textContent = CURVE[c].vede;
+      document.getElementById("faC").textContent = CURVE[c].fa;
+    });
+  } else if (passo === 3) {
+    let k = 0, punti = 0, tent = 0, timer = null, sp = 94;
+    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Cosa fai?</h2><div id="qq"></div><ul class="feed" id="feed"></ul></div>${schedaC(C, sp)}</div>`;
+    const feed = (l, t) => document.getElementById("feed").insertAdjacentHTML("afterbegin", `<li class="${l}"><span class="ic">${l === "ok" ? "✓" : "✕"}</span><span>${esc(t)}</span></li>`);
+    const setSp = v => { sp = v; const e = document.getElementById("spC"), s = document.getElementById("stC"); if (!e) { clearInterval(timer); return; } e.textContent = v; e.style.color = v < 88 ? "var(--bad)" : "var(--spo2)"; s.textContent = v < 88 ? "Desaturazione" : "Stabile"; };
+    const domanda = () => {
+      const q = C.prove[k], qq = document.getElementById("qq"); tent = 0;
+      clearInterval(timer);
+      if (q.spo2) timer = setInterval(() => { if (sp > 82) setSp(sp - 1); }, 800);
+      if (q.spo2) cambiaCurva(document.getElementById("pc"), "ostruzione");
+      qq.innerHTML = `<div class="q"><p class="lead" style="color:var(--ink)"><b>${k + 1}/${C.prove.length}</b> · ${esc(q.d)}</p>${q.o.map((o, i) => `<button class="btn opt" type="button" data-i="${i}">${"abc"[i]}. ${esc(o.t)}</button>`).join("")}</div>`;
+      qq.querySelectorAll("[data-i]").forEach(b => b.onclick = () => {
+        const o = q.o[+b.dataset.i]; tent++;
+        b.classList.add(o.ok ? "ok" : "bad");
+        if (!o.ok) { b.disabled = true; feed("bad", o.f); return; }
+        if (tent === 1) punti++;
+        feed("ok", o.f);
+        qq.querySelectorAll("[data-i]").forEach(x => x.disabled = true);
+        if (q.spo2) { cambiaCurva(document.getElementById("pc"), "normale"); clearInterval(timer); timer = setInterval(() => { if (sp < 94) setSp(sp + 1); else clearInterval(timer); }, 300); }
+        k++;
+        if (k < C.prove.length) setTimeout(domanda, 1300);
+        else setTimeout(() => qq.innerHTML = `<p class="lead" style="color:var(--ok)">Fatto: ${punti}/${C.prove.length} al primo tentativo.</p>`, 1300);
+      });
+    };
+    domanda();
+  } else {
+    app.innerHTML = `<div class="stage solo"><div class="text">${steps}<p class="big">${esc(C.messaggio)}</p></div></div>`;
+  }
+  pager(id, passo, 5);
+}
+
+/* ---------- Tappa 10: casi clinici (slide 21–23) ---------- */
+const PASSI10 = ["Caso 1", "Caso 2", "Checklist", "Messaggio"];
+function t10(passo) {
+  const steps = `<div class="steps">${PASSI10.map((p, i) => `<span class="${i === passo ? "now" : ""}">${i + 1}. ${p}</span>`).join("")}</div>`;
+  const C1 = T10.caso1, C2 = T10.caso2;
+  if (passo === 0) {
+    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Caso 1 · Il paziente con BPCO in NIV</h2><p class="lead">${esc(C1.scenario)}</p>
+      <p style="font-weight:600">${esc(C1.domanda)}</p>
+      <div class="q" id="qq">${C1.o.map((o, i) => `<button class="btn opt" type="button" data-i="${i}">${"ABCD"[i]}. ${esc(o.t)}</button>`).join("")}</div><ul class="feed" id="feed"></ul></div>
+      <div class="mon" id="m10"><div class="monhead"><span>Monitor · NIV con maschera oronasale</span><span id="st10">Perdite frequenti</span></div>${curve(true, "perdite")}<div class="alarm warn" id="al10">Perdite elevate: riposizionamento ripetuto della maschera</div></div></div>`;
+    document.querySelectorAll("#qq [data-i]").forEach(b => b.onclick = () => {
+      const o = C1.o[+b.dataset.i];
+      b.classList.add(o.ok ? "ok" : "bad"); if (!o.ok) b.disabled = true;
+      document.getElementById("feed").insertAdjacentHTML("afterbegin", `<li class="${o.ok ? "ok" : "bad"}"><span class="ic">${o.ok ? "✓" : "✕"}</span><span>${esc(o.f)}</span></li>`);
+      if (o.ok) {
+        document.querySelectorAll("#qq [data-i]").forEach(x => x.disabled = true);
+        cambiaCurva(document.getElementById("m10"), "normale");
+        const al = document.getElementById("al10"); al.className = "alarm"; al.textContent = "Perdite corrette: ventilazione efficace";
+        document.getElementById("st10").textContent = "Stabile";
+      }
+    });
+  } else if (passo === 1) {
+    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Caso 2 · Il paziente tracheostomizzato</h2><p class="lead">${esc(C2.scenario)}</p>
+      <p style="font-weight:600">${esc(C2.domanda)}</p>
+      <div class="pool" id="pool">${C2.mescola.map(i => `<button class="btn opt" type="button" data-i="${i}">${esc(C2.sequenza[i])}</button>`).join("")}</div></div>
+      <div class="mon"><div class="monhead"><span>Sequenza assistenziale</span><span id="cnt">0/${C2.sequenza.length}</span></div><ol class="seq" id="seq"></ol>
+      <div class="alarm" id="al" style="display:none"></div></div></div>`;
+    let k = 0;
+    document.querySelectorAll("#pool [data-i]").forEach(b => b.onclick = () => {
+      if (+b.dataset.i !== k) { b.classList.remove("no"); void b.offsetWidth; b.classList.add("no"); return; }
+      document.getElementById("seq").insertAdjacentHTML("beforeend", `<li><span>${esc(C2.sequenza[k])}</span></li>`);
+      b.remove(); k++;
+      document.getElementById("cnt").textContent = `${k}/${C2.sequenza.length}`;
+      if (k === C2.sequenza.length) { const al = document.getElementById("al"); al.style.display = ""; al.textContent = C2.nota; }
+    });
+  } else if (passo === 2) {
+    app.innerHTML = `<div class="stage solo"><div class="text">${steps}
+      <div style="display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap"><h2>Checklist: il controllo di sicurezza al letto</h2><span class="timer" id="nc">0/${T10.checklist.length}</span></div>
+      <div class="barra"><b id="bc"></b></div>
+      <div class="check">${T10.checklist.map((c, i) => `<label><input type="checkbox" id="ck${i}"><span>${esc(c)}</span></label>`).join("")}</div>
+      <p class="note">${esc(T10.notaCheck)}</p></div></div>`;
+    const conta = () => { const n = document.querySelectorAll(".check input:checked").length; document.getElementById("nc").textContent = `${n}/${T10.checklist.length}`; document.getElementById("bc").style.width = (100 * n / T10.checklist.length) + "%"; };
+    document.querySelectorAll(".check input").forEach(x => x.onchange = conta);
+  } else {
+    app.innerHTML = `<div class="stage solo"><div class="text">${steps}<p class="big">${esc(T10.messaggio)}</p><p class="note">Collegamento: chiusura.</p></div></div>`;
+  }
+  pager("t10", passo, 4);
+}
+
+/* ---------- Tappa 11: chiusura (slide 24) ---------- */
+function t11(passo) {
+  app.innerHTML = `<div class="fine"><div class="text">
+    <h1 style="font-size:clamp(36px,5.5vw,64px)">${esc(T11.titolo)}</h1>
+    <div class="fine3">${T11.punti.map(p => `<div class="card"><h3>${esc(p.h)}</h3><p>${esc(p.t)}</p></div>`).join("")}</div>
+    <p class="lead" style="color:var(--ink);font-style:italic">«${esc(T11.citazione)}»</p>
+    <div class="who" style="font-size:18px"><span><i style="background:var(--andrea)"></i>Andrea Fiume</span><span><i style="background:var(--dario)"></i>Dario D'Amato</span><span>Grazie per l'attenzione</span></div>
+  </div><div class="gal">${fig("chiusura", "Slide 24")}</div></div>`;
+  pager("t11", 0, 1);
+}
+
+/* ---------- Tappa 5 ---------- */
+const PASSI5 = ["Situazione", "Spiega", "Il viso", "La tracheostomia", "Messaggio"];
+const HS = {fronte:[[150,62,20]], naso:[[150,146,15]], zigomi:[[111,192,16],[189,192,16]], mento:[[150,262,18]], orecchie:[[57,137,15],[243,137,15]]};
+const viso = (trovate, guida) => `<div class="mon"><div class="monhead"><span>Paziente in NIV con maschera oronasale</span><span id="cnt">${trovate.length}/${T5.zone.length} zone</span></div>
+<svg class="face${guida ? " guida" : ""}" viewBox="0 0 300 330" role="img" aria-label="Viso con maschera oronasale, supporto frontale e cinghie">
+  <ellipse cx="150" cy="170" rx="92" ry="128" fill="#1d2b31" stroke="#33464e" stroke-width="2"/>
+  <ellipse cx="56" cy="166" rx="14" ry="26" fill="#1d2b31" stroke="#33464e" stroke-width="2"/>
+  <ellipse cx="244" cy="166" rx="14" ry="26" fill="#1d2b31" stroke="#33464e" stroke-width="2"/>
+  <path d="M112 118 q14 -8 28 0 M160 118 q14 -8 28 0" stroke="#5d727a" stroke-width="3" fill="none" stroke-linecap="round"/>
+  <path d="M150 112 V186 q-10 6 -14 10" stroke="#9fb3b9" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+  <path d="M126 62 C104 62 88 72 78 92 M174 62 C196 62 212 72 222 92" stroke="#8a6f3a" stroke-width="7" fill="none" stroke-linecap="round"/>
+  <path d="M112 190 C92 178 72 154 58 136 M188 190 C208 178 228 154 242 136" stroke="#8a6f3a" stroke-width="7" fill="none" stroke-linecap="round"/>
+  <path d="M132 256 C104 250 78 226 64 198 M168 256 C196 250 222 226 236 198" stroke="#8a6f3a" stroke-width="7" fill="none" stroke-linecap="round"/>
+  <path d="M150 70 V142" stroke="#6f8d96" stroke-width="6" stroke-linecap="round"/>
+  <rect x="126" y="54" width="48" height="16" rx="8" fill="#6f8d96"/>
+  <path d="M150 140 C134 144 110 172 108 204 C106 236 128 262 150 266 C172 262 194 236 192 204 C190 172 166 144 150 140 Z" fill="color-mix(in srgb,var(--spo2) 18%,transparent)" stroke="var(--spo2)" stroke-width="4"/>
+  <path d="M136 228 q14 8 28 0" stroke="#9fb3b9" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+  ${Object.entries(HS).map(([id, cs]) => cs.map(([x, y, r]) => `<circle class="hs${trovate.includes(id) ? " on" : ""}" data-z="${id}" cx="${x}" cy="${y}" r="${r}"/>${trovate.includes(id) ? `<text x="${x}" y="${y + 5}" text-anchor="middle">${T5.zone.findIndex(q => q.id === id) + 1}</text>` : ""}`).join("")).join("")}
+</svg>
+<ol class="legenda">${T5.zone.map((z, i) => `<li class="${trovate.includes(z.id) ? "on" : ""}"><b>${i + 1}</b> ${trovate.includes(z.id) ? esc(z.n) : "?"}</li>`).join("")}</ol></div>`;
+function t5(passo) {
+  const steps = `<div class="steps">${PASSI5.map((p, i) => `<span class="${i === passo ? "now" : ""}">${i + 1}. ${p}</span>`).join("")}</div>`;
+  if (passo === 0) {
+    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Lesioni da decubito</h2><p class="lead">${esc(T5.situazione)}</p><p>Dove preme questa maschera?</p></div>${viso([], false)}</div>`;
+  } else if (passo === 1) {
+    app.innerHTML = `<div class="stage solo"><div class="text">${steps}<h2>Maschera e cannula</h2><div class="cols">${T5.spiega.map(c => `<div class="card"><h3>${esc(c.h)}</h3><ul>${li(c.l)}</ul></div>`).join("")}</div></div></div>`;
+  } else if (passo === 2) {
+    const trovate = [];
+    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Tocca le zone a rischio</h2><p>Sul viso ci sono ${T5.zone.length} zone dove la maschera e le cinghie premono. Trovale tutte.</p>
+      <div class="nav"><button class="btn" type="button" id="guida">Mostra le zone</button></div>
+      <div id="dopo"></div><ul class="feed" id="feed"></ul></div><div id="vv">${viso(trovate, false)}</div></div>`;
+    const feed = (l, t) => document.getElementById("feed").insertAdjacentHTML("afterbegin", `<li class="${l}"><span class="ic">${l === "ok" ? "✓" : "✕"}</span><span>${esc(t)}</span></li>`);
+    let guida = false;
+    const lega = () => document.querySelectorAll("#vv .hs").forEach(c => c.onclick = () => {
+      const id = c.dataset.z; if (trovate.includes(id)) return;
+      trovate.push(id); const z = T5.zone.find(q => q.id === id);
+      feed("ok", `${z.n}: ${z.f}`);
+      document.getElementById("vv").innerHTML = viso(trovate, guida); lega();
+      if (trovate.length === T5.zone.length) lesione();
+    });
+    document.getElementById("guida").onclick = () => { guida = !guida; document.getElementById("vv").innerHTML = viso(trovate, guida); lega(); };
+    const lesione = () => {
+      const q = T5.lesione, box = document.getElementById("dopo");
+      box.innerHTML = `<div class="q"><p class="lead" style="color:var(--ink)">${esc(q.d)}</p>${q.o.map((o, i) => `<label class="opt"><input type="checkbox" value="${i}">${esc(o.t)}</label>`).join("")}<button class="btn main" type="button" id="verifica">Verifica</button></div>`;
+      document.getElementById("verifica").onclick = () => {
+        const sel = [...box.querySelectorAll("input:checked")].map(x => +x.value);
+        const giusto = q.o.every((o, i) => o.ok === sel.includes(i));
+        feed(giusto ? "ok" : "bad", (giusto ? "Corretto: " : "Non ancora. Servono tre azioni: ") + q.f);
+      };
+    };
+    lega();
+  } else if (passo === 3) {
+    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>La medicazione della tracheostomia</h2><p>${esc(T5.quando)} Tocca i passaggi nell'ordine giusto.</p>
+      <div class="pool" id="pool">${T5.mescola.map(i => `<button class="btn opt" type="button" data-i="${i}">${esc(T5.medicazione[i])}</button>`).join("")}</div></div>
+      <div class="mon"><div class="fig1">${IMG.tracheo ? `<img src="${IMG.tracheo}" alt="Tracheostomia con cannula e laccio" style="max-height:260px">` : ""}</div><div class="monhead"><span>Sequenza</span><span id="cnt">0/${T5.medicazione.length}</span></div><ol class="seq" id="seq"></ol><div class="alarm" id="al" style="display:none"></div></div></div>`;
+    let k = 0;
+    document.querySelectorAll("#pool [data-i]").forEach(b => b.onclick = () => {
+      if (+b.dataset.i === k) {
+        document.getElementById("seq").insertAdjacentHTML("beforeend", `<li><span>${esc(T5.medicazione[k])}</span></li>`);
+        b.remove(); k++;
+        document.getElementById("cnt").textContent = `${k}/${T5.medicazione.length}`;
+        if (k === T5.medicazione.length) { const al = document.getElementById("al"); al.style.display = ""; al.textContent = "Sequenza completa. Medicazione documentata."; }
+      } else { b.classList.remove("no"); void b.offsetWidth; b.classList.add("no"); }
+    });
+  } else {
+    app.innerHTML = `<div class="stage solo"><div class="text">${steps}<p class="big">${esc(T5.messaggio)}</p><p class="note">Collegamento: caso B di Dario, lesione al ponte nasale in NIV domiciliare.</p></div></div>`;
+  }
+  pager("t5", passo, 5);
+}
+
+/* ---------- navigazione ---------- */
+const TAPPE = {t1: {f: t1, n: 4}, t2: {f: t2, n: 4}, t3: {f: t3, n: 4}, t5: {f: t5, n: 5}, t6: {f: t6, n: 4}, t8: {f: t8, n: 4}, t9: {f: t9, n: 4}, cA: {f: p => caso("cA", p), n: 5}, cB: {f: p => caso("cB", p), n: 5}, t10: {f: t10, n: 4}, t11: {f: t11, n: 1}};
+let stato = {id: "home", passo: 0};
+function vai(id, passo = 0) {
+  stato = {id, passo};
+  if (TAPPE[id]) {
+    TAPPE[id].f(passo);
+    if (PUBBLICO) {
+      document.querySelectorAll(".steps").forEach(el => el.remove());
+      const idx = PROVE_PUBBLICO.findIndex(p => p.id === id && p.passo === passo);
+      const succ = idx >= 0 && idx < PROVE_PUBBLICO.length - 1 ? PROVE_PUBBLICO[idx + 1] : null;
+      const pg = document.querySelector(".pager");
+      if (pg) {
+        pg.innerHTML = `<button class="btn" type="button" id="pubHome">← Tutte le domande</button>`
+          + (succ ? `<button class="btn main" type="button" id="pubNext">Prossima domanda →</button>` : "");
+        document.getElementById("pubHome").onclick = () => vai("home");
+        if (succ) document.getElementById("pubNext").onclick = () => vai(succ.id, succ.passo);
+      }
+    }
+  } else {
+    home();
+  }
+  const h = TAPPE[id] ? `${id}-${passo + 1}` : "home";
+  try { if (location.hash.slice(1) !== h) history.replaceState(null, "", "#" + h); } catch (e) {}
+  window.scrollTo(0, 0);
+}
+function daHash() {
+  const m = location.hash.match(/^#(t\d+|c[AB])-(\d)$/);
+  m && TAPPE[m[1]] ? vai(m[1], Math.min(TAPPE[m[1]].n - 1, Math.max(0, m[2] - 1))) : vai("home");
+}
+document.getElementById("vaiHome").onclick = () => vai("home");
+addEventListener("hashchange", daHash);
+addEventListener("keydown", e => {
+  if (e.target.closest && e.target.closest("input,textarea,select")) return;
+  const T = TAPPE[stato.id]; if (!T) return;
+  if (e.key === "ArrowRight" && stato.passo < T.n - 1) vai(stato.id, stato.passo + 1);
+  if (e.key === "ArrowLeft") stato.passo ? vai(stato.id, stato.passo - 1) : vai("home");
+  if (e.key === "Escape") vai("home");
+});
+daHash();
+}
+</script>
+</body>
+</html>
