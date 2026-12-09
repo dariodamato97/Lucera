@@ -39,6 +39,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--spo2);outline-offse
 .btn:hover{border-color:var(--soft)}
 .btn.main{background:var(--spo2);border-color:var(--spo2);color:#04141b}
 .btn[disabled]{opacity:.4;cursor:default}
+.btn.mini{min-height:32px;padding:4px 10px;font-size:13px}
 </style>
 <header class="top">
   <div class="brand">Ventilazione e sicurezza in UTIR <span>· simulatore formativo</span></div>
@@ -195,12 +196,24 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--spo2);outline-offse
 .pool .opt{border:1px solid var(--line);background:var(--panel);text-align:left;width:100%}
 .pool .opt.no{border-color:var(--bad);animation:shake .3s}
 @keyframes shake{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+.livebox{background:#091317;border:1px solid #26414b;border-radius:12px;padding:14px 16px;display:grid;gap:10px}
+.livehead{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;color:var(--soft)}
+.livehead strong{color:var(--spo2);font-weight:600;display:inline-flex;align-items:center;gap:7px}
+.livehead strong::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.livebars{display:grid;gap:8px}
+.lrow{display:grid;gap:4px;font-size:14px}
+.lrow .ltop{display:flex;justify-content:space-between;gap:8px}
+.lrow .lbar{height:11px;border-radius:6px;background:#16232a;overflow:hidden}
+.lrow .lbar b{display:block;height:100%;width:0;background:var(--spo2);transition:width .35s}
+.lrow.ok .lbar b{background:var(--ok)}
+.lrow.bad .lbar b{background:var(--bad)}
+.vbadge{font-size:14px;color:var(--ok);font-weight:600}
 </style>
 
 <script id="immagini">
 const IMG = {};
 /* Fonte: programma della relazione, slide di Andrea, casi di Dario. */
-const VERSIONE = "v0.25 · pubblico mobile";
+const VERSIONE = "v0.26 · live sala";
 
 const SCALETTA = [
   {min:"0–3",   chi:"Andrea", id:"t6",  titolo:"La catena della trasmissione", sub:"Rischio infettivo in UTIR · slide 1–5", pronta:true},
@@ -581,6 +594,162 @@ const gal = list => `<div class="gal">${list.map(([k, c]) => fig(k, c)).join("")
 const colore = chi => chi === "Dario" ? "var(--dario)" : chi === "Andrea" ? "var(--andrea)" : "linear-gradient(var(--andrea),var(--dario))";
 const ridotto = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+/* ---------- Sincronizzazione live Firebase Realtime Database ---------- */
+const LIVE = (() => {
+  const CANDIDATES = [
+    "https://lucera-7602d-default-rtdb.europe-west1.firebasedatabase.app",
+    "https://lucera-7602d-default-rtdb.firebaseio.com",
+    "https://lucera-7602d-default-rtdb.asia-southeast1.firebasedatabase.app"
+  ];
+  let dbUrl = "";
+  try { dbUrl = localStorage.getItem("utir_db_lucera") || ""; } catch (e) {}
+  let uid = "u_" + Math.random().toString(36).slice(2, 10);
+  let voted = {};
+  try {
+    uid = localStorage.getItem("utir_uid") || uid;
+    localStorage.setItem("utir_uid", uid);
+    voted = JSON.parse(localStorage.getItem("utir_voted_lucera") || "{}");
+  } catch (e) {}
+  let poll = null, activeKey = null, confirmReset = false;
+
+  async function resolveDb() {
+    if (dbUrl) return dbUrl;
+    for (const u of CANDIDATES) {
+      try {
+        const r = await fetch(u + "/ping.json");
+        if (r.ok) {
+          dbUrl = u;
+          try { localStorage.setItem("utir_db_lucera", u); } catch (e) {}
+          return u;
+        }
+      } catch (e) {}
+    }
+    return "";
+  }
+
+  async function vota(key, payload, overwrite = false) {
+    if (!PUBBLICO) return;
+    if (!overwrite && voted[key]) { segnaInviato(true); return; }
+    const u = await resolveDb();
+    if (!u) return;
+    try {
+      const r = await fetch(`${u}/voti/${key}/${uid}.json`, {
+        method: "PUT",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({...payload, ts: Date.now()})
+      });
+      if (r.ok) {
+        voted[key] = true;
+        try { localStorage.setItem("utir_voted_lucera", JSON.stringify(voted)); } catch (e) {}
+        segnaInviato(false);
+      }
+    } catch (e) {}
+  }
+
+  function segnaInviato(gia) {
+    const el = document.getElementById("votoStato");
+    if (el) el.textContent = gia ? "Prima risposta già registrata per la sala ✓" : "Risposta inviata alla sala ✓";
+  }
+
+  function stop() {
+    if (poll) { clearInterval(poll); poll = null; }
+    activeKey = null; confirmReset = false;
+  }
+
+  function barre(rows, tot) {
+    return `<div class="livebars">${rows.map(r => {
+      const pct = tot ? Math.round(100 * r.n / tot) : 0;
+      return `<div class="lrow ${r.cls || ""}"><div class="ltop"><span>${esc(r.label)}</span><b>${r.n} (${pct}%)</b></div><div class="lbar"><b style="width:${pct}%"></b></div></div>`;
+    }).join("")}</div>`;
+  }
+
+  function ascolta(key, spec) {
+    if (PUBBLICO) return;
+    stop();
+    activeKey = key;
+    const mount = () => document.getElementById("live");
+    const box = mount();
+    if (!box) return;
+    box.innerHTML = `<div class="livebox"><div class="livehead"><strong>Risultati sala in tempo reale</strong><span>Connessione…</span></div></div>`;
+
+    const tick = async () => {
+      if (activeKey !== key || !mount()) { stop(); return; }
+      const u = await resolveDb();
+      if (!u) {
+        if (mount()) mount().innerHTML = `<div class="livebox"><div class="livehead"><span>Database non raggiungibile (verifica connessione internet)</span></div></div>`;
+        return;
+      }
+      try {
+        const res = await fetch(`${u}/voti/${key}.json`);
+        if (!res.ok || activeKey !== key || !mount()) return;
+        const raw = await res.json();
+        const items = raw ? Object.values(raw) : [];
+        const tot = items.length;
+        let body = "";
+        if (spec.tipo === "scelta") {
+          const rows = spec.opz.map((o, i) => ({
+            label: `${spec.pref ? spec.pref[i] + ". " : ""}${o.t}`,
+            n: items.filter(x => x && x.idx === i).length,
+            cls: o.ok === true ? "ok" : o.ok === false ? "bad" : ""
+          }));
+          body = barre(rows, tot);
+        } else if (spec.tipo === "multi") {
+          const nOk = items.filter(x => x && x.ok).length;
+          const topRow = barre([{label: "Risposta completa e corretta", n: nOk, cls: "ok"}], tot);
+          const itemRows = spec.opz.map((o, i) => ({
+            label: `${o.ok ? "✓ " : "✕ "}${o.t}`,
+            n: items.filter(x => x && Array.isArray(x.sel) && x.sel.includes(i)).length,
+            cls: o.ok ? "ok" : "bad"
+          }));
+          body = topRow + `<small class="note">Dettaglio opzioni selezionate:</small>` + barre(itemRows, tot);
+        } else if (spec.tipo === "t1") {
+          const nOk = items.filter(x => x && x.ok).length;
+          body = barre([
+            {label: "Impostazione sicura", n: nOk, cls: "ok"},
+            {label: "Circuito: Maschera ventilata", n: items.filter(x => x && x.circuito === "ventilata").length},
+            {label: "Circuito: Non ventilata + porta", n: items.filter(x => x && x.circuito === "porta").length},
+            {label: "Circuito: Non ventilata senza porta (rebreathing)", n: items.filter(x => x && x.circuito === "chiusa").length, cls: "bad"},
+            {label: "Misura: Guida del produttore", n: items.filter(x => x && x.misura === "guida").length, cls: "ok"}
+          ], tot);
+        } else if (spec.tipo === "seq") {
+          const n1 = items.filter(x => x && x.ok).length;
+          const n2 = items.filter(x => x && !x.ok).length;
+          body = barre([
+            {label: "Completata al 1° tentativo senza errori", n: n1, cls: "ok"},
+            {label: "Completata dopo correzioni", n: n2}
+          ], tot);
+        } else if (spec.tipo === "zone") {
+          const avg = tot ? (items.reduce((s, x) => s + (x && x.count ? x.count : 0), 0) / tot).toFixed(1) : "0.0";
+          const rows = spec.voci.map((v, i) => ({
+            label: v,
+            n: items.filter(x => x && Array.isArray(x.found) && x.found.includes(i)).length,
+            cls: "ok"
+          }));
+          body = `<small class="note">Media individuate: <b>${avg} / ${spec.voci.length}</b></small>` + barre(rows, tot);
+        }
+        mount().innerHTML = `<div class="livebox">
+          <div class="livehead">
+            <strong>Risultati sala in tempo reale · ${tot} ${tot === 1 ? "risposta" : "risposte"}</strong>
+            <button class="btn mini" type="button" id="rstLive">${confirmReset ? "Conferma azzeramento?" : "Azzera"}</button>
+          </div>
+          ${tot ? body : `<p class="note">In attesa delle risposte dai cellulari…</p>`}
+        </div>`;
+        const rst = document.getElementById("rstLive");
+        if (rst) rst.onclick = async () => {
+          if (!confirmReset) { confirmReset = true; tick(); return; }
+          confirmReset = false;
+          await fetch(`${u}/voti/${key}.json`, {method: "DELETE"});
+          tick();
+        };
+      } catch (e) {}
+    };
+    tick();
+    poll = setInterval(tick, 1500);
+  }
+
+  return {vota, ascolta, stop, haVotato: k => !!voted[k]};
+})();
+
 const FLUSSO = "#6fe3c8";
 const CURVE = {
   normale: {n:"Normale", s:55,
@@ -631,7 +800,7 @@ function home() {
     app.innerHTML = `<section class="home">
       <div class="intro">
         <h1>Rispondi dal tuo cellulare</h1>
-        <p class="lead">Tocca l'esercitazione indicata in sala: vedrai subito sul tuo schermo se la risposta è corretta.</p>
+        <p class="lead">Tocca l'esercitazione indicata in sala: vedrai subito sul tuo schermo se la risposta è corretta e il risultato arriverà al relatore.</p>
         <div class="who"><span><i style="background:var(--andrea)"></i>Andrea Fiume</span><span><i style="background:var(--dario)"></i>Dario D'Amato</span></div>
       </div>
       <ol class="list">${PROVE_PUBBLICO.map(p => `<li><button class="item on" type="button" data-id="${p.id}" data-passo="${p.passo}">
@@ -695,7 +864,8 @@ function t1(passo) {
         ${gruppo("circuito", "Ventilatore monotubo: maschera e circuito", T1.scelte.circuito)}
         <button class="btn main" type="submit">Avvia la ventilazione</button>
       </form>
-      <ul class="feed" id="feed"></ul></div>
+      <p class="vbadge" id="votoStato"></p>
+      <ul class="feed" id="feed"></ul><div id="live"></div></div>
       ${monitor(T1.ingresso.fr, T1.ingresso.spo2, false, `<div class="alarm" id="al">In attesa dell'avvio</div><p class="note">Andamenti didattici, non fisiologicamente esatti.</p>`)}</div>`;
   } else {
     body = `<div class="stage solo"><div class="text">${steps}<p class="big">${esc(T1.messaggio)}</p>
@@ -704,7 +874,10 @@ function t1(passo) {
   app.innerHTML = body + `<div class="pager"><button class="btn" type="button" id="prev">${passo ? "Indietro" : "Tappe"}</button><button class="btn main" type="button" id="next">${passo < 3 ? "Avanti" : "Torna alle tappe"}</button></div>`;
   document.getElementById("prev").onclick = () => passo ? vai("t1", passo - 1) : vai("home");
   document.getElementById("next").onclick = () => passo < 3 ? vai("t1", passo + 1) : vai("home");
-  if (passo === 2) document.getElementById("f1").onsubmit = ev => { ev.preventDefault(); simula(new FormData(ev.target)); };
+  if (passo === 2) {
+    LIVE.ascolta("t1_2", {tipo: "t1"});
+    document.getElementById("f1").onsubmit = ev => { ev.preventDefault(); simula(new FormData(ev.target)); };
+  }
 }
 
 function esito(f) {
@@ -725,6 +898,7 @@ function esito(f) {
 
 function simula(f) {
   const r = esito(f);
+  LIVE.vota("t1_2", {interfaccia: f.get("interfaccia"), misura: f.get("misura"), circuito: f.get("circuito"), ok: r.livello === "ok"});
   const mon = document.getElementById("mon");
   mon.querySelector(".monhead span:last-child").textContent = "NIV in corso";
   mon.querySelectorAll(".trace").forEach(tr => { tr.classList.remove("run"); tr.querySelector("svg").outerHTML = onda(tr.dataset.t); void tr.offsetWidth; tr.classList.add("run"); });
@@ -771,7 +945,7 @@ function t2(passo) {
     app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Un controllo ogni 15 minuti</h2>
       <p>A ogni controllo decidi: prosegui o segnali al medico?</p>
       <div class="nav" id="az"><button class="btn" type="button" id="pros">Prosegui</button><button class="btn" type="button" id="segn">Segnala al medico</button></div>
-      <div id="dec"></div><ul class="feed" id="feed"></ul></div>
+      <div id="dec"></div><p class="vbadge" id="votoStato"></p><ul class="feed" id="feed"></ul><div id="live"></div></div>
       ${monitor(x0.fr, x0.spo2, true, oss(x0) + `<div class="alarm" id="al">Controllo a 0 min</div><p class="note">Andamenti didattici, da approvare.</p>`)}</div>`;
     let k = 0;
     const feed = (l, t) => document.getElementById("feed").insertAdjacentHTML("afterbegin", `<li class="${l}"><span class="ic">${l === "ok" ? "✓" : l === "warn" ? "!" : "✕"}</span><span>${esc(t)}</span></li>`);
@@ -783,9 +957,14 @@ function t2(passo) {
       const b = document.getElementById("lk"); b.style.width = x.perdite + "%"; b.style.background = x.perdite > 35 ? "var(--warn)" : "var(--ok)";
       document.getElementById("oss").outerHTML = oss(x);
       const al = document.getElementById("al"); al.className = "alarm" + (k >= 3 ? " warn" : ""); al.textContent = `Controllo a ${x.t}` + (k >= 3 ? ": SpO2 in target, ma guarda il resto" : "");
+      LIVE.ascolta("t2_2_" + k, {tipo: "scelta", opz: [
+        {t: `Prosegui (${x.t})`, ok: k < 2},
+        {t: `Segnala al medico (${x.t})`, ok: k >= 2}
+      ]});
     };
     const avanti = segnala => {
       const x = T2.tempi[k];
+      LIVE.vota("t2_2_" + k, {idx: segnala ? 1 : 0, ok: segnala ? (k >= 2) : (k < 2)});
       if (segnala) feed(k >= 2 ? "ok" : "warn", k >= 2 ? `${x.t}: segnalazione corretta. FR in aumento, asincronia e Vte che scende sono segnali da comunicare, anche con la SpO2 in target.` : `${x.t}: parametri stabili, nessun criterio di allarme. Si prosegue con il controllo ogni 15 minuti.`);
       else if (k >= 3) feed("warn", `${x.t}: attenzione, FR ${x.fr}, ${x.sinc.toLowerCase()}, Vte ${x.vte} ml/kg. Andava segnalato anche con la SpO2 in target.`);
       k++;
@@ -794,9 +973,11 @@ function t2(passo) {
       document.getElementById("az").remove();
       document.getElementById("oss").outerHTML = `<div class="ega" id="oss"><div><small>Tempo</small><b>2 ore</b></div><div><small>pH (ingresso ${e.phIngresso})</small><b style="color:var(--bad)">${e.ph}</b></div><div><small>GCS</small><b style="color:var(--bad)">${e.gcs}</b></div><div><small>SpO2</small><b>${e.spo2}%</b></div></div>`;
       const al = document.getElementById("al"); al.className = "alarm bad"; al.textContent = "EGA a 2 ore: pH peggiorato, coscienza in calo";
-      document.getElementById("dec").innerHTML = `<div class="choice"><fieldset><legend>EGA a 2 ore: cosa fai?</legend>${T2.decisione.map(d => `<button class="btn opt" type="button" data-v="${d.v}" style="text-align:left;width:100%">${esc(d.t)}</button>`).join("")}</fieldset></div>`;
+      document.getElementById("dec").innerHTML = `<div class="choice"><fieldset><legend>EGA a 2 ore: cosa fai?</legend>${T2.decisione.map((d, i) => `<button class="btn opt" type="button" data-v="${d.v}" data-i="${i}" style="text-align:left;width:100%">${"ABC"[i]}. ${esc(d.t)}</button>`).join("")}</fieldset></div>`;
+      LIVE.ascolta("t2_2_ega", {tipo: "scelta", pref: "ABC", opz: T2.decisione.map(d => ({t: d.t, ok: d.l === "ok"}))});
       document.querySelectorAll("#dec [data-v]").forEach(btn => btn.onclick = () => {
         const d = T2.decisione.find(z => z.v === btn.dataset.v);
+        LIVE.vota("t2_2_ega", {idx: +btn.dataset.i, ok: d.l === "ok"});
         feed(d.l, d.f);
         if (d.l === "ok") { document.getElementById("dec").innerHTML = `<p class="lead">${esc(T2.seguito)}</p>`; }
       });
@@ -827,15 +1008,17 @@ function t3(passo) {
   } else if (passo === 2) {
     const st = []; st.primo = 0;
     let k = 0, tent = 0;
-    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Rendi sicura la postazione</h2><div id="qq"></div><ul class="feed" id="feed"></ul></div>${postazione(st)}</div>`;
+    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Rendi sicura la postazione</h2><div id="qq"></div><p class="vbadge" id="votoStato"></p><ul class="feed" id="feed"></ul><div id="live"></div></div>${postazione(st)}</div>`;
     const feed = (l, t) => document.getElementById("feed").insertAdjacentHTML("afterbegin", `<li class="${l}"><span class="ic">${l === "ok" ? "✓" : "✕"}</span><span>${esc(t)}</span></li>`);
     const aggiorna = () => document.getElementById("post").outerHTML = postazione(st);
     const domanda = () => {
       const q = T3.prove[k]; tent = 0;
+      const vs = document.getElementById("votoStato"); if (vs) vs.textContent = "";
       const qq = document.getElementById("qq");
       qq.innerHTML = `<div class="q"><p class="lead" style="color:var(--ink)"><b>${k + 1}/${T3.prove.length}</b> · ${esc(q.d)}</p>${q.o.map((o, i) => q.multi
         ? `<label class="opt"><input type="checkbox" value="${i}">${esc(o.t)}</label>`
-        : `<button class="btn opt" type="button" data-i="${i}">${esc(o.t)}</button>`).join("")}${q.multi ? `<button class="btn main" type="button" id="verifica">Verifica</button>` : ""}</div>`;
+        : `<button class="btn opt" type="button" data-i="${i}">${"ABC"[i]}. ${esc(o.t)}</button>`).join("")}${q.multi ? `<button class="btn main" type="button" id="verifica">Verifica</button>` : ""}</div>`;
+      LIVE.ascolta("t3_2_" + k, q.multi ? {tipo: "multi", opz: q.o} : {tipo: "scelta", pref: "ABC", opz: q.o});
       const fatto = ok => {
         tent++;
         if (ok) { st[k] = "ok"; if (tent === 1) st.primo++; aggiorna(); k++;
@@ -846,11 +1029,13 @@ function t3(passo) {
       if (q.multi) document.getElementById("verifica").onclick = () => {
         const sel = [...qq.querySelectorAll("input:checked")].map(x => +x.value);
         const giusto = q.o.every((o, i) => o.ok === sel.includes(i));
+        LIVE.vota("t3_2_" + k, {sel, ok: giusto});
         feed(giusto ? "ok" : "bad", (giusto ? "Corretto. " : "Non ancora. ") + q.f);
         fatto(giusto);
       };
       else qq.querySelectorAll("[data-i]").forEach(b => b.onclick = () => {
-        const o = q.o[+b.dataset.i];
+        const idx = +b.dataset.i, o = q.o[idx];
+        LIVE.vota("t3_2_" + k, {idx, ok: !!o.ok});
         b.classList.add(o.ok ? "ok" : "bad"); b.disabled = !o.ok ? true : b.disabled;
         feed(o.ok ? "ok" : "bad", o.f);
         if (o.ok) qq.querySelectorAll("[data-i]").forEach(x => x.disabled = true);
@@ -896,7 +1081,8 @@ function t6(passo) {
     app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Dove si è interrotta la catena?</h2>
       <ol class="seq" id="sc6"></ol>
       <div class="nav"><button class="btn main" type="button" id="via">Avvia la scena</button></div>
-      <div id="gap"></div><ul class="feed" id="feed"></ul><div id="giusta"></div></div>${reparto()}</div>`;
+      <div id="gap"></div><p class="vbadge" id="votoStato"></p><ul class="feed" id="feed"></ul><div id="giusta"></div><div id="live"></div></div>${reparto()}</div>`;
+    LIVE.ascolta("t6_2_gap", {tipo: "multi", opz: T6.varchi.map((v, i) => ({t: `Tra ${i + 1} e ${i + 2}`, ok: v.ok}))});
     const feed = (l, t) => document.getElementById("feed").insertAdjacentHTML("beforeend", `<li class="${l}"><span class="ic">${l === "ok" ? "✓" : l === "warn" ? "!" : "✕"}</span><span>${esc(t)}</span></li>`);
     const segni = document.getElementById("segni"), mano = document.getElementById("mano"), cap = document.getElementById("cap6");
     const colore = c => mano.querySelector("circle").setAttribute("fill", c);
@@ -927,6 +1113,8 @@ function t6(passo) {
         <button class="btn main" type="button" id="verifica">Verifica</button></div>`;
       document.getElementById("verifica").onclick = () => {
         const sel = [...g.querySelectorAll("input:checked")].map(x => +x.value);
+        const giusto = T6.varchi.every((v, i) => v.ok === sel.includes(i));
+        LIVE.vota("t6_2_gap", {sel, ok: giusto});
         document.getElementById("feed").innerHTML = "";
         T6.varchi.forEach((v, i) => feed(v.ok === sel.includes(i) ? "ok" : (v.ok ? "bad" : "warn"), v.f));
         if (!document.getElementById("pool6")) ordina();
@@ -936,12 +1124,16 @@ function t6(passo) {
       const box = document.getElementById("giusta");
       box.innerHTML = `<h3 style="margin-top:8px">Ora rifacciamola nel modo giusto</h3><p>Tocca i gesti nell'ordine corretto.</p>
         <ol class="seq" id="ok6"></ol><div class="pool" id="pool6">${T6.mescolaC.map(i => `<button class="btn opt" type="button" data-i="${i}">${esc(T6.corretta[i])}</button>`).join("")}</div>`;
-      let k = 0;
+      LIVE.ascolta("t6_2_ord", {tipo: "seq"});
+      let k = 0, err = 0;
       box.querySelectorAll("#pool6 [data-i]").forEach(b => b.onclick = () => {
-        if (T6.corretta[+b.dataset.i] !== T6.corretta[k]) { b.classList.remove("no"); void b.offsetWidth; b.classList.add("no"); return; }
+        if (T6.corretta[+b.dataset.i] !== T6.corretta[k]) { err++; b.classList.remove("no"); void b.offsetWidth; b.classList.add("no"); return; }
         document.getElementById("ok6").insertAdjacentHTML("beforeend", `<li><span>${esc(T6.corretta[k])}</span></li>`);
         b.remove(); k++;
-        if (k === T6.corretta.length) { document.getElementById("pool6").remove(); scenaGiusta(); }
+        if (k === T6.corretta.length) {
+          LIVE.vota("t6_2_ord", {ok: err === 0, errori: err});
+          document.getElementById("pool6").remove(); scenaGiusta();
+        }
       });
     };
     const scenaGiusta = () => {
@@ -986,14 +1178,17 @@ function t8(passo) {
     app.innerHTML = `<div class="stage solo"><div class="text">${steps}<h2>Prevenire è una strategia di squadra</h2><div class="cols">${T8.spiega.map(c => `<div class="card"><h3>${esc(c.h)}</h3><ul>${li(c.l)}</ul></div>`).join("")}</div>${gal([["momenti", "I 5 momenti dell'igiene delle mani · slide 16"], ["dpi", "DPI e livelli di precauzione · slide 17"], ["accessi", "Accessi vascolari e altri dispositivi · slide 18"]])}<p class="note">${esc(T8.dario)}</p></div></div>`;
   } else if (passo === 2) {
     let k = 0, punti = 0, tent = 0;
-    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Al letto del paziente</h2><div id="qq"></div><ul class="feed" id="feed"></ul></div>${pannello8(-1, 0, T8.prove.length)}</div>`;
+    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Al letto del paziente</h2><div id="qq"></div><p class="vbadge" id="votoStato"></p><ul class="feed" id="feed"></ul><div id="live"></div></div>${pannello8(-1, 0, T8.prove.length)}</div>`;
     const feed = (l, t) => document.getElementById("feed").insertAdjacentHTML("afterbegin", `<li class="${l}"><span class="ic">${l === "ok" ? "✓" : "✕"}</span><span>${esc(t)}</span></li>`);
     const domanda = () => {
       const q = T8.prove[k], qq = document.getElementById("qq"); tent = 0;
+      const vs = document.getElementById("votoStato"); if (vs) vs.textContent = "";
       const opz = q.o;
-      qq.innerHTML = `<div class="q"><p class="lead" style="color:var(--ink)"><b>${k + 1}/${T8.prove.length}</b> · ${esc(q.d)}</p>${opz.map((o, i) => `<button class="btn opt" type="button" data-i="${i}">${"abc"[i]}. ${esc(o.t)}</button>`).join("")}</div>`;
+      qq.innerHTML = `<div class="q"><p class="lead" style="color:var(--ink)"><b>${k + 1}/${T8.prove.length}</b> · ${esc(q.d)}</p>${opz.map((o, i) => `<button class="btn opt" type="button" data-i="${i}">${"ABC"[i]}. ${esc(o.t)}</button>`).join("")}</div>`;
+      LIVE.ascolta("t8_2_" + k, {tipo: "scelta", pref: "ABC", opz});
       qq.querySelectorAll("[data-i]").forEach(b => b.onclick = () => {
         const i = +b.dataset.i, o = opz[i]; tent++;
+        LIVE.vota("t8_2_" + k, {idx: i, ok: !!o.ok});
         b.classList.add(o.ok ? "ok" : "bad");
         if (!o.ok) { b.disabled = true; feed("bad", o.f); return; }
         if (tent === 1) punti++;
@@ -1080,10 +1275,15 @@ function t9(passo) {
       <div style="display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap"><h2>Trova le ${T9.errori.length} criticità</h2>
       <div class="nav"><button class="btn main" type="button" id="go">Avvia 10 secondi</button><button class="btn" type="button" id="sol">Mostra le soluzioni</button></div></div>
       <div class="mon"><div class="monhead"><span>Postazione · letto 5</span><span class="timer" id="tm">${T9.secondi}</span></div><div id="sc9" style="max-width:820px;margin:0 auto;width:100%">${scena9()}</div><div class="alarm" id="al">Pronti?</div></div>
-      <ol class="seq" id="trovati"></ol></div></div>`;
+      <p class="vbadge" id="votoStato"></p><ol class="seq" id="trovati"></ol><div id="live"></div></div></div>`;
+    LIVE.ascolta("t9_2", {tipo: "zone", voci: T9.errori.map((e, i) => `${i + 1}. ${e.t}`)});
     let tempo = null, rest = T9.secondi;
     const disegna = () => aggiorna9(stato);
     const lista = () => document.getElementById("trovati").innerHTML = T9.errori.map((e, i) => stato[i] ? `<li style="border-left-color:${stato[i] === "on" ? "var(--ok)" : "var(--warn)"}"><span>${esc(e.t)}</span></li>` : "").join("");
+    const invia9 = () => {
+      const found = T9.errori.map((_, i) => stato[i] === "on" ? i : -1).filter(i => i >= 0);
+      LIVE.vota("t9_2", {found, count: found.length}, true);
+    };
     const fine = (msg) => {
       clearInterval(tempo); tempo = null;
       const go = document.getElementById("go"); if (go) { go.textContent = "Tempo scaduto"; go.disabled = true; }
@@ -1094,7 +1294,7 @@ function t9(passo) {
     };
     const lega = () => document.querySelectorAll("#sc9 .hs").forEach(c => c.onclick = () => {
       const i = +c.dataset.e; if (stato[i]) return;
-      stato[i] = "on"; disegna(); lista();
+      stato[i] = "on"; disegna(); lista(); invia9();
       const n = stato.filter(s => s === "on").length;
       document.getElementById("al").textContent = `Trovate ${n} su ${T9.errori.length}`;
       if (n === T9.errori.length) fine(`Tutte e ${n} trovate${rest > 0 ? ` con ${rest} secondi di anticipo` : ""}!`);
@@ -1148,17 +1348,20 @@ function caso(id, passo) {
     });
   } else if (passo === 3) {
     let k = 0, punti = 0, tent = 0, timer = null, sp = 94;
-    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Cosa fai?</h2><div id="qq"></div><ul class="feed" id="feed"></ul></div>${schedaC(C, sp)}</div>`;
+    app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Cosa fai?</h2><div id="qq"></div><p class="vbadge" id="votoStato"></p><ul class="feed" id="feed"></ul><div id="live"></div></div>${schedaC(C, sp)}</div>`;
     const feed = (l, t) => document.getElementById("feed").insertAdjacentHTML("afterbegin", `<li class="${l}"><span class="ic">${l === "ok" ? "✓" : "✕"}</span><span>${esc(t)}</span></li>`);
     const setSp = v => { sp = v; const e = document.getElementById("spC"), s = document.getElementById("stC"); if (!e) { clearInterval(timer); return; } e.textContent = v; e.style.color = v < 88 ? "var(--bad)" : "var(--spo2)"; s.textContent = v < 88 ? "Desaturazione" : "Stabile"; };
     const domanda = () => {
       const q = C.prove[k], qq = document.getElementById("qq"); tent = 0;
+      const vs = document.getElementById("votoStato"); if (vs) vs.textContent = "";
       clearInterval(timer);
       if (q.spo2) timer = setInterval(() => { if (sp > 82) setSp(sp - 1); }, 800);
       if (q.spo2) cambiaCurva(document.getElementById("pc"), "ostruzione");
-      qq.innerHTML = `<div class="q"><p class="lead" style="color:var(--ink)"><b>${k + 1}/${C.prove.length}</b> · ${esc(q.d)}</p>${q.o.map((o, i) => `<button class="btn opt" type="button" data-i="${i}">${"abc"[i]}. ${esc(o.t)}</button>`).join("")}</div>`;
+      qq.innerHTML = `<div class="q"><p class="lead" style="color:var(--ink)"><b>${k + 1}/${C.prove.length}</b> · ${esc(q.d)}</p>${q.o.map((o, i) => `<button class="btn opt" type="button" data-i="${i}">${"ABC"[i]}. ${esc(o.t)}</button>`).join("")}</div>`;
+      LIVE.ascolta(`${id}_3_${k}`, {tipo: "scelta", pref: "ABC", opz: q.o});
       qq.querySelectorAll("[data-i]").forEach(b => b.onclick = () => {
-        const o = q.o[+b.dataset.i]; tent++;
+        const idx = +b.dataset.i, o = q.o[idx]; tent++;
+        LIVE.vota(`${id}_3_${k}`, {idx, ok: !!o.ok});
         b.classList.add(o.ok ? "ok" : "bad");
         if (!o.ok) { b.disabled = true; feed("bad", o.f); return; }
         if (tent === 1) punti++;
@@ -1185,10 +1388,12 @@ function t10(passo) {
   if (passo === 0) {
     app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Caso 1 · Il paziente con BPCO in NIV</h2><p class="lead">${esc(C1.scenario)}</p>
       <p style="font-weight:600">${esc(C1.domanda)}</p>
-      <div class="q" id="qq">${C1.o.map((o, i) => `<button class="btn opt" type="button" data-i="${i}">${"ABCD"[i]}. ${esc(o.t)}</button>`).join("")}</div><ul class="feed" id="feed"></ul></div>
+      <div class="q" id="qq">${C1.o.map((o, i) => `<button class="btn opt" type="button" data-i="${i}">${"ABCD"[i]}. ${esc(o.t)}</button>`).join("")}</div><p class="vbadge" id="votoStato"></p><ul class="feed" id="feed"></ul><div id="live"></div></div>
       <div class="mon" id="m10"><div class="monhead"><span>Monitor · NIV con maschera oronasale</span><span id="st10">Perdite frequenti</span></div>${curve(true, "perdite")}<div class="alarm warn" id="al10">Perdite elevate: riposizionamento ripetuto della maschera</div></div></div>`;
+    LIVE.ascolta("t10_0", {tipo: "scelta", pref: "ABCD", opz: C1.o});
     document.querySelectorAll("#qq [data-i]").forEach(b => b.onclick = () => {
-      const o = C1.o[+b.dataset.i];
+      const idx = +b.dataset.i, o = C1.o[idx];
+      LIVE.vota("t10_0", {idx, ok: !!o.ok});
       b.classList.add(o.ok ? "ok" : "bad"); if (!o.ok) b.disabled = true;
       document.getElementById("feed").insertAdjacentHTML("afterbegin", `<li class="${o.ok ? "ok" : "bad"}"><span class="ic">${o.ok ? "✓" : "✕"}</span><span>${esc(o.f)}</span></li>`);
       if (o.ok) {
@@ -1201,16 +1406,20 @@ function t10(passo) {
   } else if (passo === 1) {
     app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Caso 2 · Il paziente tracheostomizzato</h2><p class="lead">${esc(C2.scenario)}</p>
       <p style="font-weight:600">${esc(C2.domanda)}</p>
-      <div class="pool" id="pool">${C2.mescola.map(i => `<button class="btn opt" type="button" data-i="${i}">${esc(C2.sequenza[i])}</button>`).join("")}</div></div>
+      <div class="pool" id="pool">${C2.mescola.map(i => `<button class="btn opt" type="button" data-i="${i}">${esc(C2.sequenza[i])}</button>`).join("")}</div><p class="vbadge" id="votoStato"></p><div id="live"></div></div>
       <div class="mon"><div class="monhead"><span>Sequenza assistenziale</span><span id="cnt">0/${C2.sequenza.length}</span></div><ol class="seq" id="seq"></ol>
       <div class="alarm" id="al" style="display:none"></div></div></div>`;
-    let k = 0;
+    LIVE.ascolta("t10_1", {tipo: "seq"});
+    let k = 0, err = 0;
     document.querySelectorAll("#pool [data-i]").forEach(b => b.onclick = () => {
-      if (+b.dataset.i !== k) { b.classList.remove("no"); void b.offsetWidth; b.classList.add("no"); return; }
+      if (+b.dataset.i !== k) { err++; b.classList.remove("no"); void b.offsetWidth; b.classList.add("no"); return; }
       document.getElementById("seq").insertAdjacentHTML("beforeend", `<li><span>${esc(C2.sequenza[k])}</span></li>`);
       b.remove(); k++;
       document.getElementById("cnt").textContent = `${k}/${C2.sequenza.length}`;
-      if (k === C2.sequenza.length) { const al = document.getElementById("al"); al.style.display = ""; al.textContent = C2.nota; }
+      if (k === C2.sequenza.length) {
+        LIVE.vota("t10_1", {ok: err === 0, errori: err});
+        const al = document.getElementById("al"); al.style.display = ""; al.textContent = C2.nota;
+      }
     });
   } else if (passo === 2) {
     app.innerHTML = `<div class="stage solo"><div class="text">${steps}
@@ -1267,12 +1476,15 @@ function t5(passo) {
     const trovate = [];
     app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>Tocca le zone a rischio</h2><p>Sul viso ci sono ${T5.zone.length} zone dove la maschera e le cinghie premono. Trovale tutte.</p>
       <div class="nav"><button class="btn" type="button" id="guida">Mostra le zone</button></div>
-      <div id="dopo"></div><ul class="feed" id="feed"></ul></div><div id="vv">${viso(trovate, false)}</div></div>`;
+      <div id="dopo"></div><p class="vbadge" id="votoStato"></p><ul class="feed" id="feed"></ul><div id="live"></div></div><div id="vv">${viso(trovate, false)}</div></div>`;
+    LIVE.ascolta("t5_2_zone", {tipo: "zone", voci: T5.zone.map(z => z.n)});
     const feed = (l, t) => document.getElementById("feed").insertAdjacentHTML("afterbegin", `<li class="${l}"><span class="ic">${l === "ok" ? "✓" : "✕"}</span><span>${esc(t)}</span></li>`);
     let guida = false;
     const lega = () => document.querySelectorAll("#vv .hs").forEach(c => c.onclick = () => {
       const id = c.dataset.z; if (trovate.includes(id)) return;
       trovate.push(id); const z = T5.zone.find(q => q.id === id);
+      const foundIdx = trovate.map(zid => T5.zone.findIndex(q => q.id === zid));
+      LIVE.vota("t5_2_zone", {found: foundIdx, count: foundIdx.length}, true);
       feed("ok", `${z.n}: ${z.f}`);
       document.getElementById("vv").innerHTML = viso(trovate, guida); lega();
       if (trovate.length === T5.zone.length) lesione();
@@ -1281,25 +1493,31 @@ function t5(passo) {
     const lesione = () => {
       const q = T5.lesione, box = document.getElementById("dopo");
       box.innerHTML = `<div class="q"><p class="lead" style="color:var(--ink)">${esc(q.d)}</p>${q.o.map((o, i) => `<label class="opt"><input type="checkbox" value="${i}">${esc(o.t)}</label>`).join("")}<button class="btn main" type="button" id="verifica">Verifica</button></div>`;
+      LIVE.ascolta("t5_2_lesione", {tipo: "multi", opz: q.o});
       document.getElementById("verifica").onclick = () => {
         const sel = [...box.querySelectorAll("input:checked")].map(x => +x.value);
         const giusto = q.o.every((o, i) => o.ok === sel.includes(i));
+        LIVE.vota("t5_2_lesione", {sel, ok: giusto});
         feed(giusto ? "ok" : "bad", (giusto ? "Corretto: " : "Non ancora. Servono tre azioni: ") + q.f);
       };
     };
     lega();
   } else if (passo === 3) {
     app.innerHTML = `<div class="stage"><div class="text">${steps}<h2>La medicazione della tracheostomia</h2><p>${esc(T5.quando)} Tocca i passaggi nell'ordine giusto.</p>
-      <div class="pool" id="pool">${T5.mescola.map(i => `<button class="btn opt" type="button" data-i="${i}">${esc(T5.medicazione[i])}</button>`).join("")}</div></div>
+      <div class="pool" id="pool">${T5.mescola.map(i => `<button class="btn opt" type="button" data-i="${i}">${esc(T5.medicazione[i])}</button>`).join("")}</div><p class="vbadge" id="votoStato"></p><div id="live"></div></div>
       <div class="mon"><div class="fig1">${IMG.tracheo ? `<img src="${IMG.tracheo}" alt="Tracheostomia con cannula e laccio" style="max-height:260px">` : ""}</div><div class="monhead"><span>Sequenza</span><span id="cnt">0/${T5.medicazione.length}</span></div><ol class="seq" id="seq"></ol><div class="alarm" id="al" style="display:none"></div></div></div>`;
-    let k = 0;
+    LIVE.ascolta("t5_3", {tipo: "seq"});
+    let k = 0, err = 0;
     document.querySelectorAll("#pool [data-i]").forEach(b => b.onclick = () => {
       if (+b.dataset.i === k) {
         document.getElementById("seq").insertAdjacentHTML("beforeend", `<li><span>${esc(T5.medicazione[k])}</span></li>`);
         b.remove(); k++;
         document.getElementById("cnt").textContent = `${k}/${T5.medicazione.length}`;
-        if (k === T5.medicazione.length) { const al = document.getElementById("al"); al.style.display = ""; al.textContent = "Sequenza completa. Medicazione documentata."; }
-      } else { b.classList.remove("no"); void b.offsetWidth; b.classList.add("no"); }
+        if (k === T5.medicazione.length) {
+          LIVE.vota("t5_3", {ok: err === 0, errori: err});
+          const al = document.getElementById("al"); al.style.display = ""; al.textContent = "Sequenza completa. Medicazione documentata.";
+        }
+      } else { err++; b.classList.remove("no"); void b.offsetWidth; b.classList.add("no"); }
     });
   } else {
     app.innerHTML = `<div class="stage solo"><div class="text">${steps}<p class="big">${esc(T5.messaggio)}</p><p class="note">Collegamento: caso B di Dario, lesione al ponte nasale in NIV domiciliare.</p></div></div>`;
@@ -1311,6 +1529,8 @@ function t5(passo) {
 const TAPPE = {t1: {f: t1, n: 4}, t2: {f: t2, n: 4}, t3: {f: t3, n: 4}, t5: {f: t5, n: 5}, t6: {f: t6, n: 4}, t8: {f: t8, n: 4}, t9: {f: t9, n: 4}, cA: {f: p => caso("cA", p), n: 5}, cB: {f: p => caso("cB", p), n: 5}, t10: {f: t10, n: 4}, t11: {f: t11, n: 1}};
 let stato = {id: "home", passo: 0};
 function vai(id, passo = 0) {
+  LIVE.stop();
+  clearInterval(sat9);
   stato = {id, passo};
   if (TAPPE[id]) {
     TAPPE[id].f(passo);
