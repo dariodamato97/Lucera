@@ -40,10 +40,11 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--spo2);outline-offse
 .btn.main{background:var(--spo2);border-color:var(--spo2);color:#04141b}
 .btn[disabled]{opacity:.4;cursor:default}
 .btn.mini{min-height:32px;padding:4px 10px;font-size:13px}
+.linkbtn{background:none;border:0;padding:0;color:var(--spo2);text-decoration:underline;font:inherit;cursor:pointer}
 </style>
 <header class="top">
   <div class="brand">Ventilazione e sicurezza in UTIR <span>· simulatore formativo</span></div>
-  <nav class="nav"><button class="btn" id="vaiHome" type="button">Tappe</button></nav>
+  <nav class="nav" id="topNav"><button class="btn" id="vaiHome" type="button">Tappe</button></nav>
 </header>
 
 <main id="app" class="wrap" aria-live="polite"></main>
@@ -54,7 +55,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--spo2);outline-offse
 </style>
 <footer class="foot">
   <span><strong>Strumento esclusivamente formativo.</strong> Non è un dispositivo medico e non va usato per decisioni cliniche.</span>
-  <span>Corso ECM, Lucera, 18 dicembre 2026 · <span id="versione"></span></span>
+  <span>Corso ECM, Lucera, 18 dicembre 2026 · <span id="versione"></span> <span id="switchFoot"></span></span>
 </footer>
 
 <style>
@@ -217,7 +218,7 @@ const IMG = {};
 <script id="contenuti">
 /* CONTENUTI CLINICI — si correggono qui, senza toccare il codice sotto.
    Fonte: programma della relazione, slide di Andrea, casi di Dario. */
-const VERSIONE = "v0.26 · 17 dicembre 2026 · live";
+const VERSIONE = "v0.26 · 17 dicembre 2026";
 
 const SCALETTA = [
   {min:"0–3",   chi:"Andrea", id:"t6",  titolo:"La catena della trasmissione", sub:"Rischio infettivo in UTIR · slide 1–5", pronta:true},
@@ -592,8 +593,32 @@ const T5 = {
 {
 const app = document.getElementById("app");
 document.getElementById("versione").textContent = VERSIONE;
-const PUBBLICO = /[?&#]pubblico=1\b/.test(location.href);
-if (PUBBLICO) document.getElementById("vaiHome").textContent = "Domande";
+let isPubblico = new URLSearchParams(location.search).get("pubblico") === "1";
+
+function aggiornaChrome() {
+  const nav = document.getElementById("topNav");
+  const sw = document.getElementById("switchFoot");
+  if (isPubblico) {
+    nav.innerHTML = `<button class="btn" id="vaiHome" type="button">Domande</button>`;
+    sw.innerHTML = `· <button class="linkbtn" id="btnModoRel" type="button">Passa a vista Relatore</button>`;
+    document.getElementById("btnModoRel").onclick = () => setModo(false);
+  } else {
+    nav.innerHTML = `<button class="btn" id="vaiHome" type="button">Tappe</button><button class="btn" id="btnModoPub" type="button">Anteprima Discenti</button>`;
+    sw.innerHTML = "";
+    document.getElementById("btnModoPub").onclick = () => setModo(true);
+  }
+  document.getElementById("vaiHome").onclick = () => vai("home");
+}
+
+function setModo(pub) {
+  isPubblico = !!pub;
+  const h = location.hash || "#home";
+  const nextUrl = isPubblico ? `${location.pathname}?pubblico=1${h}` : `${location.pathname}${h}`;
+  try { history.replaceState(null, "", nextUrl); } catch (e) {}
+  aggiornaChrome();
+  vai(stato.id, stato.passo);
+}
+
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const li = a => a.map(x => `<li>${esc(x)}</li>`).join("");
 const fig = (k, cap) => IMG[k] ? `<figure><img src="${IMG[k]}" alt="${esc(cap)}" loading="lazy"><figcaption>${esc(cap)}</figcaption></figure>` : "";
@@ -635,7 +660,7 @@ const LIVE = (() => {
   }
 
   async function vota(key, payload, overwrite = false) {
-    if (!PUBBLICO) return;
+    if (!isPubblico) return;
     if (!overwrite && voted[key]) { segnaInviato(true); return; }
     const u = await resolveDb();
     if (!u) return;
@@ -671,7 +696,7 @@ const LIVE = (() => {
   }
 
   function ascolta(key, spec) {
-    if (PUBBLICO) return;
+    if (isPubblico) return;
     stop();
     activeKey = key;
     const mount = () => document.getElementById("live");
@@ -759,7 +784,6 @@ const LIVE = (() => {
 
 /* curve del ventilatore: pressione (IPAP/EPAP) e flusso (decelerante in inspirazione, picco negativo in espirazione) */
 const FLUSSO = "#6fe3c8";
-/* forme d'onda per ciclo di 100 unità: pressione (base 80 = EPAP, alto = IPAP) e flusso (base 55 = zero) */
 const CURVE = {
   normale: {n:"Normale", s:55,
     p: x => `L${x+8} 80 L${x+14} 28 L${x+44} 30 L${x+50} 80 L${x+100} 80`,
@@ -805,7 +829,7 @@ const curve = (run, k = "normale", alta) => `<div class="curve" data-k="${k}"><d
 const cambiaCurva = (box, k) => box.querySelectorAll(".trace").forEach(tr => { tr.classList.remove("run"); tr.querySelector("svg").outerHTML = onda(tr.dataset.t, k); void tr.offsetWidth; tr.classList.add("run"); });
 
 function home() {
-  if (PUBBLICO) {
+  if (isPubblico) {
     app.innerHTML = `<section class="home">
       <div class="intro">
         <h1>Rispondi dal tuo cellulare</h1>
@@ -1578,7 +1602,7 @@ function vai(id, passo = 0) {
   stato = {id, passo};
   if (TAPPE[id]) {
     TAPPE[id].f(passo);
-    if (PUBBLICO) {
+    if (isPubblico) {
       document.querySelectorAll(".steps").forEach(el => el.remove());
       const idx = PROVE_PUBBLICO.findIndex(p => p.id === id && p.passo === passo);
       const succ = idx >= 0 && idx < PROVE_PUBBLICO.length - 1 ? PROVE_PUBBLICO[idx + 1] : null;
@@ -1594,15 +1618,15 @@ function vai(id, passo = 0) {
     home();
   }
   const h = TAPPE[id] ? `${id}-${passo + 1}` : "home";
-  const prefix = PUBBLICO ? "?pubblico=1" : location.search;
-  try { history.replaceState(null, "", prefix + "#" + h); } catch (e) {}
+  const prefix = isPubblico ? "?pubblico=1" : "";
+  try { history.replaceState(null, "", `${location.pathname}${prefix}#${h}`); } catch (e) {}
   window.scrollTo(0, 0);
 }
 function daHash() {
-  const m = location.hash.match(/#(t\d+|c[AB])-(\d)/);
+  const m = location.hash.match(/^#(t\d+|c[AB])-(\d)/);
   m && TAPPE[m[1]] ? vai(m[1], Math.min(TAPPE[m[1]].n - 1, Math.max(0, m[2] - 1))) : vai("home");
 }
-document.getElementById("vaiHome").onclick = () => vai("home");
+aggiornaChrome();
 addEventListener("hashchange", daHash);
 addEventListener("keydown", e => {
   if (e.target.closest && e.target.closest("input,textarea,select")) return;
